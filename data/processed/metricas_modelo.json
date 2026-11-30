@@ -1,0 +1,74 @@
+{
+  "n_jogadores": 14660,
+  "n_ligas": 31,
+  "r2_log": 0.8067848158249433,
+  "mae_log": 0.5323080402871597,
+  "erro_mediano_pct": 39.4842450566061,
+  "fator_calibracao_faixa": 1.3000000000000003,
+  "dentro_faixa_p10_p90_pct": 80.45020463847203,
+  "spearman": 0.8850844145366855,
+  "por_continente": {
+    "América do Norte": {
+      "n": 1341,
+      "erro_mediano_pct": 43.807629303663354
+    },
+    "América do Sul": {
+      "n": 1507,
+      "erro_mediano_pct": 44.92017332902755
+    },
+    "Europa": {
+      "n": 10082,
+      "erro_mediano_pct": 39.09588613796986
+    },
+    "Ásia/Oceania": {
+      "n": 1730,
+      "erro_mediano_pct": 35.067154390727346
+    }
+  },
+  "importancia": {
+    "Força do clube": 0.48129417392320656,
+    "% dos minutos do time": 0.09412218484291555,
+    "Idade": 0.08658637288843372,
+    "Força da liga": 0.06732576202129659,
+    "Jogos (% da temporada)": 0.04908527393902163,
+    "Liga": 0.047884828307595904,
+    "Jogos pela seleção": 0.03568670921746349,
+    "Contrato restante": 0.027342507010211025,
+    "Gols por 90": 0.02287736341438002,
+    "Posição": 0.016181421184032884,
+    "% de jogos como titular": 0.015645112401299188,
+    "Estrangeiro na liga": 0.015440175198386466,
+    "G+A por 90": 0.01278168722991451,
+    "Altura": 0.012519758425424339,
+    "Assistências por 90": 0.006860900465422491,
+    "Grupo de posição": 0.003046431598288402,
+    "Pé dominante": 0.002929244955797654,
+    "Continente": 0.0014236806306717198,
+    "Dupla nacionalidade": 0.0009664123462378691
+  },
+  "rotulos": {
+    "idade": "Idade",
+    "altura_cm": "Altura",
+    "contrato_meses": "Contrato restante",
+    "minutos": "Minutos na liga",
+    "jogos": "Jogos",
+    "pct_jogos": "Jogos (% da temporada)",
+    "pct_minutos": "% dos minutos do time",
+    "gols_p90": "Gols por 90",
+    "assist_p90": "Assistências por 90",
+    "ga_p90": "G+A por 90",
+    "gols": "Gols",
+    "assistencias": "Assistências",
+    "titular_pct": "% de jogos como titular",
+    "forca_clube": "Força do clube",
+    "forca_liga": "Força da liga",
+    "estrangeiro": "Estrangeiro na liga",
+    "dupla_nacionalidade": "Dupla nacionalidade",
+    "convocacoes": "Jogos pela seleção",
+    "posicao": "Posição",
+    "grupo_posicao": "Grupo de posição",
+    "liga": "Liga",
+    "continente": "Continente",
+    "pe": "Pé dominante"
+  }
+}

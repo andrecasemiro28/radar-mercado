@@ -1,0 +1,7 @@
+data/raw/
+data/coletas/
+amostras/
+logs/
+*.log
+__pycache__/
+.venv/

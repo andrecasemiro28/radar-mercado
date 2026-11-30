@@ -1,0 +1,74 @@
+# Radar de Mercado · valor de mercado e monitoramento em 31 ligas
+
+App de **valor de mercado** e **monitoramento de mercado** para contratações, cobrindo **31 ligas em 5 continentes** (Europa, América do Sul, América do Norte, Ásia e Oceania). Os dados se atualizam toda semana.
+
+**🔗 App:** _link do Streamlit_
+
+## O que o app responde
+
+| Página | Pergunta |
+|---|---|
+| **Radar de oportunidades** | Quais jogadores valem mais, pelos números, do que o mercado diz? |
+| **Análise do jogador** | Por que o modelo acha que ele vale isso? Como o valor evoluiu? Quem é parecido e mais barato? |
+| **Transferências** | Quem foi para onde, em definitivo ou por empréstimo, e quem pagou caro ou barato? |
+| **Variação de valor** | Quem mais valorizou e desvalorizou em 30, 90, 180 dias e em 1 ano? |
+| **Sobre o modelo** | Como o modelo funciona, qual o erro e o que mais pesa no valor |
+
+## Como funciona
+
+```
+SEU PC (1x por semana · Agendador de Tarefas)
+  coletor.py  → Transfermarkt: elencos, valores, contratos, estatísticas e transferências (31 ligas)
+  pipeline.py → junta com a base histórica (até jul/2026) e classifica as transferências
+  modelo.py   → LightGBM + validação agrupada por clube + quantis + SHAP
+  git push    → data/processed/
+                    │
+STREAMLIT CLOUD ◄───┘  app.py lê os dados publicados
+```
+
+### Modelo
+
+- **Alvo:** log do valor de mercado.
+- **Variáveis:** idade, posição, altura, pé, liga, continente, força do clube e da liga (defasada, sem usar o valor atual do próprio jogador), minutos, % dos minutos do time, gols e assistências por 90, % como titular, contrato restante, estrangeiro na liga, dupla nacionalidade e jogos pela seleção.
+- **Validação:** `GroupKFold` por **clube**. Cada jogador é previsto por um modelo que não viu nenhum colega de clube dele, por isso a diferença entre o valor previsto e o de mercado é uma informação fora da amostra.
+- **Incerteza:** modelos de quantil (p10 e p90). A oportunidade só é considerada **robusta** quando até o p10 supera o valor de mercado.
+- **Explicação:** contribuições SHAP nativas do LightGBM (`pred_contrib`).
+
+### Tipos de transferência
+
+Definitiva (com valor, valor não divulgado ou sem custo), empréstimo, empréstimo com taxa, fim de empréstimo e compra após empréstimo. Nas coletas próprias, o tipo vem direto do site. No histórico anterior a jul/2026, empréstimo e transferência gratuita não são separados na base, então o tipo é **estimado** pelo padrão ida e volta e marcado como tal no app.
+
+## Rodar
+
+```powershell
+pip install -r requirements-pipeline.txt
+python baixar_base_historica.py   # 1x, base histórica
+python coletor.py BRA1            # coleta (todas as ligas: sem argumento)
+python pipeline.py
+python modelo.py
+pip install -r requirements.txt
+streamlit run app.py
+```
+
+## Estrutura
+
+```
+├── app.py                   # app Streamlit
+├── coletor.py               # coleta semanal (Transfermarkt)
+├── pipeline.py              # histórico + coletas → data/processed
+├── modelo.py                # modelo, previsões, SHAP, similares, percentis
+├── atualizar.ps1            # rotina semanal (coleta → modelo → git push)
+├── ligas.csv                # as 31 ligas monitoradas
+└── data/processed/          # o que o app lê
+```
+
+## Limitações
+
+- O alvo é o valor do Transfermarkt, que é uma estimativa e não o preço de uma venda. O modelo aponta divergências entre os números e o mercado; lesões, potencial e vídeo continuam sendo trabalho do scout.
+- As estatísticas cobrem só a liga nacional (sem copas e torneios continentais).
+- A coleta é feita para fins de estudo e não comerciais, com pausas entre as requisições.
+
+---
+
+**Fontes:** Transfermarkt (coleta própria) e [transfermarkt-datasets](https://github.com/dcaribou/transfermarkt-datasets) (histórico).
+**Autor:** André Casemiro, estudante de Ciência de Dados e IA (IBMEC RJ).

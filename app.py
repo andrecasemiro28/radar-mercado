@@ -1,0 +1,693 @@
+"""Radar de Mercado: valor de mercado e monitoramento em 31 ligas (Streamlit)."""
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+
+import estilo as E
+from streamlit_js_eval import streamlit_js_eval
+
+st.set_page_config(page_title="Radar de Mercado", page_icon="⚽", layout="wide")
+st.markdown(E.CSS, unsafe_allow_html=True)
+E.plotly_tema()
+CFG = {"displayModeBar": False}
+
+D = Path(__file__).parent / "data" / "processed"
+TIPOS = {
+    "definitiva_com_valor": "Definitiva com valor", "definitiva_valor_nao_divulgado": "Definitiva, valor não divulgado",
+    "definitiva_sem_custo": "Definitiva sem custo", "compra_apos_emprestimo": "Compra após empréstimo",
+    "emprestimo": "Empréstimo", "emprestimo_com_taxa": "Empréstimo com taxa", "fim_emprestimo": "Fim de empréstimo",
+    "sem_informacao": "Sem informação", "outro": "Outro",
+}
+GRUPO_TIPO = {"definitiva_com_valor": "Definitiva", "definitiva_valor_nao_divulgado": "Definitiva",
+              "definitiva_sem_custo": "Definitiva", "compra_apos_emprestimo": "Definitiva",
+              "emprestimo": "Empréstimo", "emprestimo_com_taxa": "Empréstimo", "fim_emprestimo": "Fim de empréstimo"}
+COR_GRUPO = {"Definitiva": E.T_DEF, "Empréstimo": E.T_EMP, "Fim de empréstimo": E.T_FIM, "Outro": E.T_OUT}
+POS_PT = {"Goalkeeper": "Goleiro", "Centre-Back": "Zagueiro", "Left-Back": "Lateral esquerdo",
+          "Right-Back": "Lateral direito", "Defensive Midfield": "Volante", "Central Midfield": "Meia central",
+          "Attacking Midfield": "Meia ofensivo", "Left Midfield": "Meia esquerda", "Right Midfield": "Meia direita",
+          "Left Winger": "Ponta esquerda", "Right Winger": "Ponta direita", "Centre-Forward": "Centroavante",
+          "Second Striker": "Segundo atacante"}
+GRUPO_POS = {"Goalkeeper": "Goleiro", "Centre-Back": "Zagueiro", "Left-Back": "Lateral", "Right-Back": "Lateral",
+             "Defensive Midfield": "Volante", "Central Midfield": "Meia", "Attacking Midfield": "Meia",
+             "Left Midfield": "Meia", "Right Midfield": "Meia", "Left Winger": "Ponta", "Right Winger": "Ponta",
+             "Centre-Forward": "Atacante", "Second Striker": "Atacante"}
+ORDEM_POS = ["Goleiro", "Zagueiro", "Lateral", "Volante", "Meia", "Ponta", "Atacante"]
+
+
+# ------------------------------------------------------------------ dados
+@st.cache_data(show_spinner="Carregando dados…")
+def carregar():
+    A = pd.read_csv(D / "jogadores_atual.csv")
+    P = pd.read_csv(D / "previsoes.csv")
+    V = pd.read_csv(D / "variacao_valor.csv")
+    PC = pd.read_csv(D / "percentis.csv")
+    J = (A.merge(P, on="jogador_id", how="left").merge(V, on="jogador_id", how="left")
+          .merge(PC, on="jogador_id", how="left"))
+    J["posicao_pt"] = J.posicao.map(POS_PT).fillna(J.posicao)
+    J["grupo_pos"] = J.posicao.map(GRUPO_POS)
+    J["rotulo"] = J.nome + "  (" + J.clube.fillna("") + ")"
+    H = pd.read_csv(D / "historico_valores.csv", parse_dates=["data"])
+    T = pd.read_csv(D / "transferencias.csv", parse_dates=["data"], low_memory=False)
+    for c in ("valor_pago_eur", "valor_mercado_eur"):
+        T[c] = pd.to_numeric(T[c], errors="coerce")
+    T["tipo_pt"] = T.tipo.map(TIPOS).fillna("Outro")
+    T["grupo"] = T.tipo.map(GRUPO_TIPO).fillna("Outro")
+    T["estimado"] = T.tipo_estimado.astype(str).str.lower().eq("true")
+    S = pd.read_csv(D / "similares.csv")
+    PF = pd.read_csv(D / "perfis.csv")
+    M = json.loads((D / "metricas_modelo.json").read_text(encoding="utf-8"))
+    return J, H, T, S, M, PF
+
+
+J, H, T, S, M, PF = carregar()
+FEATS = ["idade", "pct_minutos", "gols_p90", "assist_p90", "titular_pct", "forca_clube", "altura_cm"]
+
+
+# ------------------------------------------------------------------ favoritos (salvos no navegador)
+CHAVE_FAV = "radar_mercado_favoritos"
+
+
+def carregar_favoritos():
+    """Lê a lista salva no localStorage do navegador (chega na 2ª execução do script)."""
+    if "favs" in st.session_state:
+        return
+    raw = streamlit_js_eval(js_expressions=f"localStorage.getItem('{CHAVE_FAV}') || '[]'", key="ler_favs")
+    if raw is not None:
+        try:
+            st.session_state["favs"] = [int(x) for x in json.loads(raw)]
+        except (ValueError, TypeError):
+            st.session_state["favs"] = []
+
+
+def salvar_favoritos():
+    n = st.session_state.get("_fav_n", 0) + 1
+    st.session_state["_fav_n"] = n
+    st.session_state["_fav_pendente"] = json.dumps(st.session_state.get("favs", []))
+
+
+def gravar_pendente():
+    if "_fav_pendente" in st.session_state:
+        js = st.session_state.pop("_fav_pendente").replace("'", "")
+        streamlit_js_eval(js_expressions=f"localStorage.setItem('{CHAVE_FAV}', '{js}')",
+                          key=f"gravar_favs_{st.session_state['_fav_n']}")
+
+
+def alternar_favorito(jid):
+    favs = st.session_state.setdefault("favs", [])
+    if jid in favs:
+        favs.remove(jid)
+    else:
+        favs.append(jid)
+    salvar_favoritos()
+
+
+def parecidos(alvo, n):
+    """Os n jogadores do mesmo grupo de posição com o perfil mais parecido (cosseno no perfil padronizado)."""
+    linha = PF[PF.jogador_id == alvo]
+    if linha.empty:
+        return pd.Series(dtype=float)
+    g = PF[PF.grupo_posicao == linha.grupo_posicao.iloc[0]]
+    X = g[FEATS].values
+    v = linha[FEATS].values[0]
+    sim = (X @ v) / (np.linalg.norm(X, axis=1) * np.linalg.norm(v) + 1e-9)
+    s = pd.Series(sim, index=g.jogador_id).drop(alvo, errors="ignore")
+    return s.sort_values(ascending=False).head(n)
+DATA_COLETA = pd.to_datetime(J.data_coleta.max())
+MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
+DATA_TXT = f"{DATA_COLETA.day} {MESES[DATA_COLETA.month - 1]} {DATA_COLETA.year}"
+META = f"Atualizado em <b>{DATA_TXT}</b><br>{J.liga.nunique()} ligas, {J.continente.nunique()} regiões"
+
+
+def eur(v, curto=False):
+    if pd.isna(v):
+        return "–"
+    v = float(v)
+    if abs(v) >= 1e9:
+        return f"€ {v / 1e9:.1f} bi".replace(".", ",")
+    if abs(v) >= 1e6:
+        s = f"{v / 1e6:.1f}".replace(".", ",")
+        return f"€ {s} mi"
+    if abs(v) >= 1e3:
+        return f"€ {v / 1e3:.0f} mil"
+    return f"€ {v:.0f}"
+
+
+def abrir_jogador(jid):
+    st.session_state["jogador_id"] = int(jid)
+    st.switch_page(PG_JOGADOR)
+
+
+def filtros(df, chave, com_valor=True, valor_min=0.0):
+    c1, c2, c3, c4 = st.columns([1.1, 1.6, 1.3, 1.5])
+    regioes = c1.multiselect("Região", sorted(df.continente.dropna().unique()), key=f"{chave}_reg", placeholder="Todas")
+    base = df[df.continente.isin(regioes)] if regioes else df
+    ligas = c2.multiselect("Liga", sorted((base.nome_liga + " (" + base.pais_pt + ")").dropna().unique()),
+                           key=f"{chave}_liga", placeholder="Todas")
+    pos = c3.multiselect("Posição", ORDEM_POS, key=f"{chave}_pos", placeholder="Todas")
+    idade = c4.slider("Idade", 15, 42, (16, 40), key=f"{chave}_idade")
+    out = base
+    if ligas:
+        out = out[(out.nome_liga + " (" + out.pais_pt + ")").isin(ligas)]
+    if pos:
+        out = out[out.grupo_pos.isin(pos)]
+    out = out[out.idade.between(*idade)]
+    if com_valor:
+        opc = [0, 0.25e6, 0.5e6, 1e6, 2e6, 5e6, 10e6, 20e6, 50e6, 100e6, 300e6]
+        v1, v2 = st.select_slider("Valor de mercado", options=opc, value=(valor_min, 300e6), format_func=eur,
+                                  key=f"{chave}_valor",
+                                  help="Valores muito baixos costumam ser de jogadores que o Transfermarkt ainda não reavaliou.")
+        out = out[out.valor_mercado_eur.between(v1, v2)]
+    return out
+
+
+# ------------------------------------------------------------------ Radar
+def pagina_radar():
+    st.markdown(E.hero("Radar de mercado",
+                       "Jogadores que os números colocam acima do valor de mercado. Cada um foi estimado por um "
+                       "modelo que nunca viu ninguém do clube dele.", META), unsafe_allow_html=True)
+    base = J[J.valor_previsto_eur.notna()]
+    ids = J.sort_values("valor_mercado_eur", ascending=False).jogador_id.tolist()
+    rot = dict(zip(J.jogador_id, J.rotulo))
+    with st.expander("Filtros", expanded=True):
+        p1, p2 = st.columns([2.2, 1])
+        alvo_pre = st.session_state.get("parecido_com")
+        alvo = p1.selectbox("Parecidos com", ids, index=ids.index(alvo_pre) if alvo_pre in ids else None,
+                            format_func=lambda i: rot.get(i, str(i)), placeholder="Escolha um jogador (opcional)",
+                            help="Mostra os jogadores de perfil mais parecido: idade, minutos, gols e assistências "
+                                 "por 90, titularidade, nível do clube e altura, comparados na mesma posição.")
+        st.session_state["parecido_com"] = alvo
+        n_par = p2.slider("Quantos parecidos", 10, 100, 30, step=10, disabled=alvo is None)
+        df = filtros(base, "radar", valor_min=0.0 if alvo else 0.5e6)
+        c1, c2, c3 = st.columns([1.4, 1.4, 1.6])
+        min_min = c1.slider("Minutos mínimos na liga", 0, 3000, 0 if alvo else 600, step=100)
+        gap_min = c2.slider("Modelo acima do mercado em pelo menos", -100, 200, -100 if alvo else 30, step=10,
+                            format="%d%%")
+        robusto = c3.toggle("Só oportunidades robustas", alvo is None,
+                            help="Até o cenário pessimista do modelo (p10) fica acima do valor de mercado.")
+    df = df[(df.minutos >= min_min) & (df.gap_pct >= gap_min)]
+    if robusto:
+        df = df[df.previsto_p10_eur > df.valor_mercado_eur]
+    if alvo is not None:
+        sim = parecidos(alvo, n_par)
+        df = df[df.jogador_id.isin(sim.index)].copy()
+        df["semelhanca"] = df.jogador_id.map(sim)
+        df = df.sort_values("semelhanca", ascending=False)
+        st.markdown(f'<div class="nota" style="margin:2px 0 10px">Mostrando os mais parecidos com '
+                    f'<b style="color:{E.TEXT}">{E.esc(rot.get(alvo))}</b>, do mais ao menos parecido. Os filtros '
+                    f'acima continuam valendo.</div>', unsafe_allow_html=True)
+    else:
+        df = df.sort_values("gap_pct", ascending=False)
+    st.markdown(E.faixa([
+        (f"{len(df):,}".replace(",", "."), "jogadores parecidos com os filtros atuais" if alvo is not None
+         else "oportunidades com os filtros atuais", ""),
+        (df.liga.nunique(), "ligas representadas", ""),
+        (f"{df.gap_pct.median():+.0f}%" if len(df) else "–", "diferença mediana para o mercado",
+         "pos" if len(df) and df.gap_pct.median() > 0 else "neg"),
+        (eur(df.valor_mercado_eur.median()) if len(df) else "–", "valor de mercado mediano", ""),
+    ]), unsafe_allow_html=True)
+    if df.empty:
+        st.info("Nenhum jogador com esses filtros. Reduza os minutos mínimos ou a diferença exigida.")
+        return
+
+    st.markdown("## " + ("Mercado e modelo dos mais parecidos" if alvo is not None
+                         else "Onde o mercado e o modelo mais discordam"))
+    st.markdown('<div class="nota">Círculo vazio: valor de mercado. Ponto cheio: valor do modelo. Faixa: '
+                'cenário pessimista a otimista. Clique em um jogador para abrir a análise.</div>', unsafe_allow_html=True)
+    top = df.head(18).iloc[::-1]
+    nomes = top.nome + "  ·  " + top.clube.fillna("")
+    fig = go.Figure()
+    for (_, r), n in zip(top.iterrows(), nomes):
+        fig.add_trace(go.Scatter(x=[r.previsto_p10_eur, r.previsto_p90_eur], y=[n, n], mode="lines",
+                                 line=dict(color=E.ABAIXO if r.gap_pct >= 0 else E.ACIMA, width=9), opacity=.22,
+                                 hoverinfo="skip", showlegend=False))
+        fig.add_trace(go.Scatter(x=[r.valor_mercado_eur, r.valor_previsto_eur], y=[n, n], mode="lines",
+                                 line=dict(color=E.FAINT, width=1.5), hoverinfo="skip", showlegend=False))
+    cd = np.c_[top.jogador_id, top.gap_pct, top.idade.round(0), top.posicao_pt, top.nome_liga]
+    fig.add_trace(go.Scatter(x=top.valor_mercado_eur, y=nomes, mode="markers", name="Mercado", customdata=cd,
+                             marker=dict(size=11, color=E.BG, line=dict(color=E.MUTED, width=2)),
+                             hovertemplate="%{customdata[3]}, %{customdata[2]} anos, %{customdata[4]}"
+                                           "<br>Mercado € %{x:,.0f}<extra></extra>"))
+    fig.add_trace(go.Scatter(x=top.valor_previsto_eur, y=nomes, mode="markers+text", name="Modelo", customdata=cd,
+                             text=[f"{g:+.0f}%" for g in top.gap_pct], textposition="middle right",
+                             textfont=dict(color=E.TEXT, size=11),
+                             marker=dict(size=12, color=np.where(top.gap_pct >= 0, E.ABAIXO, E.ACIMA),
+                                         line=dict(color=E.BG, width=2)),
+                             hovertemplate="Modelo € %{x:,.0f}<br>%{customdata[1]:+.0f}% sobre o mercado<extra></extra>"))
+    fig.update_layout(height=620, showlegend=False, margin=dict(l=0, r=60, t=10, b=0),
+                      xaxis=E.eixo_log(title="Valor (escala logarítmica)", showgrid=True),
+                      yaxis=dict(showgrid=False, tickfont=dict(color=E.TEXT, size=12)), hovermode="closest")
+    ev = st.plotly_chart(fig, config=CFG, on_select="rerun", selection_mode="points", key="halteres",
+                         width="stretch")
+    pts = (ev.selection or {}).get("points", []) if ev else []
+    if pts and pts[0].get("customdata"):
+        abrir_jogador(pts[0]["customdata"][0])
+
+    st.markdown("## Lista completa")
+    show = pd.DataFrame({
+        "Jogador": df.nome, "Idade": df.idade.round(0).astype("Int64"), "Posição": df.posicao_pt,
+        "Clube": df.clube, "Liga": df.nome_liga, "Minutos": df.minutos.astype("Int64"),
+        "G+A": (df.gols + df.assistencias).astype("Int64"),
+        "Mercado": df.valor_mercado_eur / 1e6, "Modelo": df.valor_previsto_eur / 1e6,
+        "Diferença": df.gap_pct, "Contrato até": pd.to_datetime(df.contrato_ate).dt.strftime("%m/%Y"),
+    })
+    if alvo is not None:
+        show.insert(1, "Semelhança", df.semelhanca.values)
+    favs = set(st.session_state.get("favs", []))
+    show.insert(0, "★", np.where(df.jogador_id.isin(favs), "★", ""))
+    ev = st.dataframe(show, hide_index=True, width="stretch", height=460, on_select="rerun",
+                      selection_mode="single-row",
+                      column_config={"Mercado": st.column_config.NumberColumn(format="€ %.1f mi"),
+                                     "Modelo": st.column_config.NumberColumn(format="€ %.1f mi"),
+                                     "Diferença": st.column_config.NumberColumn(format="%+.0f%%"),
+                                     "Semelhança": st.column_config.ProgressColumn(min_value=0, max_value=1,
+                                                                                   format="%.2f"),
+                                     "★": st.column_config.TextColumn(width=30)})
+    if ev.selection.rows:
+        abrir_jogador(df.iloc[ev.selection.rows[0]].jogador_id)
+
+
+# ------------------------------------------------------------------ Jogador
+def regua(p):
+    """A régua de valor: mercado x modelo, com a faixa de incerteza."""
+    acima = p.valor_previsto_eur < p.valor_mercado_eur
+    cor = E.ACIMA if acima else E.ABAIXO
+    lo = min(p.previsto_p10_eur, p.valor_mercado_eur) / 2.2
+    hi = max(p.previsto_p90_eur, p.valor_mercado_eur) * 2.2
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=[p.previsto_p10_eur, p.previsto_p90_eur], y=[0, 0], mode="lines",
+                             line=dict(color=cor, width=22), opacity=.2, hoverinfo="skip"))
+    fig.add_trace(go.Scatter(x=[p.valor_mercado_eur, p.valor_previsto_eur], y=[0, 0], mode="lines",
+                             line=dict(color=E.MUTED, width=1.5, dash="dot"), hoverinfo="skip"))
+    fig.add_trace(go.Scatter(x=[p.valor_mercado_eur], y=[0], mode="markers+text", text=["Mercado"],
+                             textposition="bottom center", textfont=dict(color=E.MUTED),
+                             marker=dict(size=18, color=E.BG, line=dict(color=E.TEXT, width=2.5)),
+                             hovertemplate="Mercado € %{x:,.0f}<extra></extra>"))
+    fig.add_trace(go.Scatter(x=[p.valor_previsto_eur], y=[0], mode="markers+text", text=["Modelo"],
+                             textposition="top center", textfont=dict(color=cor),
+                             marker=dict(size=18, color=cor, line=dict(color=E.BG, width=3)),
+                             hovertemplate="Modelo € %{x:,.0f}<extra></extra>"))
+    fig.update_layout(height=150, showlegend=False, margin=dict(l=10, r=10, t=24, b=6),
+                      xaxis=E.eixo_log(range=[np.log10(lo), np.log10(hi)], showgrid=False, showline=False,
+                                       ticks="outside"),
+                      yaxis=dict(visible=False, range=[-1, 1]))
+    return fig
+
+
+def pagina_jogador():
+    opcoes = J.sort_values("valor_mercado_eur", ascending=False)
+    ids = opcoes.jogador_id.tolist()
+    rotulos = dict(zip(opcoes.jogador_id, opcoes.rotulo))
+    atual = st.session_state.get("jogador_id", ids[0])
+    jid = st.selectbox("Buscar jogador", ids, index=ids.index(atual) if atual in ids else 0,
+                       format_func=lambda i: rotulos.get(i, str(i)), label_visibility="collapsed")
+    st.session_state["jogador_id"] = jid
+    p = J.set_index("jogador_id").loc[jid]
+
+    def dt(x, fmt="%m/%Y"):
+        return pd.to_datetime(x).strftime(fmt) if pd.notna(x) else "–"
+
+    cnome, cbot = st.columns([3, 1.2], vertical_alignment="bottom")
+    cnome.markdown(f'<div class="nome-jog">{E.esc(p.nome)}</div>'
+                   f'<div class="sub-jog"><b>{E.esc(p.posicao_pt)}</b> do <b>{E.esc(p.clube)}</b>, '
+                   f'{E.esc(p.nome_liga)} ({E.esc(p.pais_pt)})</div>', unsafe_allow_html=True)
+    eh_fav = jid in st.session_state.get("favs", [])
+    b1, b2 = cbot.columns(2)
+    if b1.button("★ Favorito" if eh_fav else "☆ Favoritar", type="primary" if eh_fav else "secondary",
+                 width="stretch", help="Salvo neste navegador. Veja a lista na aba Favoritos."):
+        alternar_favorito(int(jid))
+        st.rerun()
+    if b2.button("Ver parecidos", width="stretch", help="Abre o radar filtrado pelos jogadores de perfil parecido."):
+        st.session_state["parecido_com"] = int(jid)
+        st.switch_page(PG_RADAR)
+    pe = {"right": "Direito", "left": "Esquerdo", "both": "Ambos"}.get(p.pe, "–")
+    ficha = [("Idade", f"{p.idade:.0f} anos" if pd.notna(p.idade) else "–"),
+             ("Nacionalidade", p.nacionalidade if isinstance(p.nacionalidade, str) else "–"),
+             ("Altura", f"{p.altura_cm / 100:.2f} m".replace(".", ",") if pd.notna(p.altura_cm) else "–"),
+             ("Pé", pe), ("Contrato até", dt(p.contrato_ate)), ("No clube desde", dt(p.no_clube_desde))]
+    st.markdown('<div class="ficha">' + "".join(
+        f'<div><div class="l">{k}</div><div class="v">{E.esc(v)}</div></div>' for k, v in ficha) + "</div>",
+        unsafe_allow_html=True)
+
+    if pd.notna(p.valor_previsto_eur):
+        gap = p.gap_pct
+        poucos = pd.isna(p.minutos) or p.minutos < 450
+        if poucos and gap < 0:
+            frase = ("Inconclusivo", "Poucos minutos na temporada (lesão, chegada recente ou reserva). O modelo se "
+                                     "apoia em desempenho e tende a subestimar esses casos.")
+        elif p.previsto_p10_eur > p.valor_mercado_eur:
+            frase = (f"Abaixo do que os números indicam ({gap:+.0f}%)",
+                     "Até o cenário pessimista do modelo fica acima do valor de mercado.")
+        elif p.previsto_p90_eur < p.valor_mercado_eur:
+            frase = (f"Acima do que os números indicam ({gap:+.0f}%)",
+                     "Até o cenário otimista do modelo fica abaixo do valor de mercado.")
+        else:
+            frase = (f"Dentro do esperado ({gap:+.0f}%)", "O valor de mercado cai dentro da faixa do modelo.")
+        cls = "acima" if gap < 0 else ""
+        st.markdown(f'''<div class="veredito"><div class="topo">
+            <div><div class="k">Valor de mercado</div><div class="val">{eur(p.valor_mercado_eur)}</div></div>
+            <div><div class="k">Valor do modelo</div><div class="val mod {cls}">{eur(p.valor_previsto_eur)}</div></div>
+            <div><div class="k">Faixa do modelo (80%)</div><div class="val" style="font-size:1.2rem;color:{E.MUTED}">
+              {eur(p.previsto_p10_eur)} a {eur(p.previsto_p90_eur)}</div></div>
+            <div class="frase"><b>{frase[0]}</b><small>{frase[1]}</small></div></div></div>''',
+                    unsafe_allow_html=True)
+        st.plotly_chart(regua(p), config=CFG, width="stretch")
+
+    col1, col2 = st.columns([1.05, 1], gap="large")
+    with col1:
+        if pd.notna(p.valor_previsto_eur):
+            st.markdown("## O que puxa o valor")
+            sh = pd.Series({k[5:]: p[k] for k in J.columns if k.startswith("shap_") and k != "shap_base"}).dropna()
+            sh = sh[sh.abs().sort_values(ascending=False).index[:8]].iloc[::-1]
+            rot = M.get("rotulos", {})
+            efe = (np.exp(sh.values) - 1) * 100
+            fig = go.Figure(go.Bar(x=efe, y=[rot.get(k, k) for k in sh.index], orientation="h",
+                                   marker=dict(color=[E.ABAIXO if e >= 0 else E.ACIMA for e in efe], cornerradius=4),
+                                   text=[f"{e:+.0f}%" for e in efe], textposition="outside", cliponaxis=False,
+                                   textfont=dict(color=E.TEXT), hovertemplate="%{y}: %{x:+.0f}%<extra></extra>"))
+            pad = max(abs(efe).max() * 0.25, 10)
+            fig.update_layout(height=330, xaxis=dict(ticksuffix="%", zeroline=True, zerolinecolor=E.MUTED,
+                                                     range=[min(efe.min(), 0) - pad, max(efe.max(), 0) + pad]),
+                              yaxis=dict(tickfont=dict(color=E.TEXT)))
+            st.plotly_chart(fig, config=CFG, width="stretch")
+            st.markdown('<div class="nota">Efeito de cada fator no valor estimado, comparado a um jogador médio '
+                        'da base (contribuições SHAP).</div>', unsafe_allow_html=True)
+    with col2:
+        st.markdown("## Temporada na liga")
+        st.markdown(E.faixa([
+            (int(p.jogos) if pd.notna(p.jogos) else 0, "jogos", ""),
+            (f"{int(p.minutos):,}".replace(",", ".") if pd.notna(p.minutos) else 0, "minutos", ""),
+            (int(p.gols) if pd.notna(p.gols) else 0, "gols", ""),
+            (int(p.assistencias) if pd.notna(p.assistencias) else 0, "assistências", ""),
+        ]), unsafe_allow_html=True)
+        pct = {"Minutos jogados": "minutos_pct", "Parte dos minutos do time": "pct_minutos_pct",
+               "Gols por 90": "gols_p90_pct", "Assistências por 90": "assist_p90_pct", "G+A por 90": "ga_p90_pct"}
+        if p.posicao == "Goalkeeper":
+            pct = {k: c for k, c in pct.items() if "90" not in k}
+        vals = {k: p.get(c) for k, c in pct.items() if pd.notna(p.get(c))}
+        if vals:
+            fig = go.Figure()
+            for k, v in vals.items():
+                fig.add_trace(go.Bar(x=[100], y=[k], orientation="h", marker=dict(color=E.RAISED, cornerradius=4),
+                                     hoverinfo="skip", showlegend=False))
+                fig.add_trace(go.Bar(x=[v], y=[k], orientation="h", marker=dict(color=E.T_DEF, cornerradius=4),
+                                     text=[f"{v:.0f}"], textposition="outside", cliponaxis=False, textfont=dict(color=E.TEXT),
+                                     hovertemplate=f"{k}: percentil %{{x:.0f}}<extra></extra>", showlegend=False))
+            fig.update_layout(barmode="overlay", height=230, xaxis=dict(range=[0, 108], showgrid=False, visible=False),
+                              yaxis=dict(autorange="reversed", tickfont=dict(color=E.TEXT)), bargap=.45)
+            st.plotly_chart(fig, config=CFG, width="stretch")
+            st.markdown(f'<div class="nota">Percentil entre {E.esc(GRUPO_POS.get(p.posicao, "jogadores")).lower()}s '
+                        f'da {E.esc(p.nome_liga)}. Taxas por 90 só a partir de 270 minutos.</div>',
+                        unsafe_allow_html=True)
+
+    st.markdown("## Valor ao longo da carreira")
+    h = H[H.jogador_id == jid]
+    t = T[(T.jogador_id == jid) & (T.data <= pd.Timestamp.today())].sort_values("data")
+    if len(h):
+        fig = go.Figure(go.Scatter(x=h.data, y=h.valor_eur, mode="lines", line=dict(color=E.TEXT, width=2, shape="hv"),
+                                   fill="tozeroy", fillcolor="rgba(230,237,239,0.05)", name="Valor de mercado",
+                                   hovertemplate="%{x|%m/%Y}: € %{y:,.0f}<extra></extra>"))
+        topo = h.valor_eur.max()
+        for g, cor in COR_GRUPO.items():
+            tg = t[t.grupo == g]
+            if tg.empty:
+                continue
+            fig.add_trace(go.Scatter(
+                x=tg.data, y=[topo * 1.12] * len(tg), mode="markers", name=g,
+                marker=dict(symbol="triangle-down", size=13, color=cor, line=dict(color=E.BG, width=2)),
+                customdata=np.c_[tg.de_clube.fillna("?"), tg.para_clube.fillna("?"), tg.tipo_pt, tg.valor_pago_eur.map(eur)],
+                hovertemplate="%{x|%d/%m/%Y}<br>%{customdata[0]} → %{customdata[1]}<br>%{customdata[2]}, %{customdata[3]}<extra></extra>"))
+        fig.update_layout(height=320, yaxis=dict(tickprefix="€ ", tickformat="~s", rangemode="tozero"),
+                          legend=dict(orientation="h", y=-0.18), hovermode="closest")
+        st.plotly_chart(fig, config=CFG, width="stretch")
+    if len(t):
+        st.dataframe(pd.DataFrame({
+            "Data": t.data.dt.strftime("%d/%m/%Y"), "De": t.de_clube, "Para": t.para_clube,
+            "Tipo": t.tipo_pt + np.where(t.estimado, " (estimado)", ""),
+            "Valor pago": t.valor_pago_eur.map(eur), "Valor de mercado na época": t.valor_mercado_eur.map(eur)}).iloc[::-1],
+            hide_index=True, width="stretch")
+
+    st.markdown("## Perfil parecido, valor menor")
+    s = S[S.jogador_id == jid].merge(J, left_on="similar_id", right_on="jogador_id", suffixes=("", "_s"))
+    if len(s):
+        tab = pd.DataFrame({"Jogador": s.nome, "Idade": s.idade.round(0).astype("Int64"), "Posição": s.posicao_pt,
+                            "Clube": s.clube, "Liga": s.nome_liga, "Mercado": s.valor_mercado_eur / 1e6,
+                            "Modelo": s.valor_previsto_eur / 1e6, "Semelhança": s.similaridade})
+        ev = st.dataframe(tab, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
+                          column_config={"Mercado": st.column_config.NumberColumn(format="€ %.1f mi"),
+                                         "Modelo": st.column_config.NumberColumn(format="€ %.1f mi"),
+                                         "Semelhança": st.column_config.ProgressColumn(min_value=0, max_value=1, format="%.2f")})
+        if ev.selection.rows:
+            abrir_jogador(s.iloc[ev.selection.rows[0]].similar_id)
+    else:
+        st.markdown('<div class="nota">Nenhum jogador mais barato com perfil parecido.</div>', unsafe_allow_html=True)
+
+
+# ------------------------------------------------------------------ Transferências
+def pagina_transferencias():
+    st.markdown(E.hero("Transferências",
+                       "Quem saiu, quem chegou e em que condição nas 31 ligas monitoradas. Clique em uma linha "
+                       "para abrir o jogador.", META), unsafe_allow_html=True)
+    hoje = pd.Timestamp.today()
+    cobertos = set(J.clube_id.dropna().astype(int))
+    df = T[(T.data <= hoje) & (T.de_clube_id.isin(cobertos) | T.para_clube_id.isin(cobertos))]
+    c1, c2, c3 = st.columns([2, 1.1, 1.5])
+    tipos = c1.multiselect("Tipo", list(TIPOS.values()), placeholder="Todos")
+    periodo = c2.selectbox("Período", ["Últimos 6 meses", "Último ano", "Desde 2023"], index=1)
+    busca = c3.text_input("Clube ou jogador", placeholder="Ex.: Flamengo")
+    dias = {"Últimos 6 meses": 182, "Último ano": 365, "Desde 2023": 4000}[periodo]
+    df = df[df.data >= hoje - pd.Timedelta(days=dias)]
+    if tipos:
+        df = df[df.tipo_pt.isin(tipos)]
+    if busca:
+        b = busca.lower()
+        df = df[df.nome.str.lower().str.contains(b, na=False) | df.de_clube.str.lower().str.contains(b, na=False)
+                | df.para_clube.str.lower().str.contains(b, na=False)]
+
+    pagos = df[df.tipo.isin(["definitiva_com_valor", "compra_apos_emprestimo"]) & (df.valor_pago_eur > 0)].copy()
+    razao = pagos.valor_pago_eur / pagos.valor_mercado_eur
+    st.markdown(E.faixa([
+        (f"{len(df):,}".replace(",", "."), "movimentações", ""),
+        (f"{(df.grupo == 'Empréstimo').mean() * 100:.0f}%" if len(df) else "–", "são empréstimos", ""),
+        (eur(pagos.valor_pago_eur.sum()), "em compras com valor divulgado", ""),
+        (f"{(razao > 1.25).mean() * 100:.0f}%" if len(pagos) else "–", "das compras acima de 125% do valor de mercado", "neg"),
+    ]), unsafe_allow_html=True)
+
+    a, b = st.columns([1, 1.25], gap="large")
+    with a:
+        st.markdown("## Por tipo")
+        cont = df.grupo.value_counts().reindex(list(COR_GRUPO)).fillna(0)
+        fig = go.Figure(go.Bar(x=cont.values, y=cont.index, orientation="h",
+                               marker=dict(color=list(COR_GRUPO.values()), cornerradius=4),
+                               text=[f"{int(v):,}".replace(",", ".") for v in cont.values], textposition="outside", cliponaxis=False,
+                               textfont=dict(color=E.TEXT), hovertemplate="%{y}: %{x:,}<extra></extra>"))
+        fig.update_layout(height=220, xaxis=dict(visible=False), margin=dict(l=0, r=50, t=0, b=0),
+                          yaxis=dict(autorange="reversed", tickfont=dict(color=E.TEXT)))
+        st.plotly_chart(fig, config=CFG, width="stretch")
+    with b:
+        st.markdown("## Pago x valor de mercado")
+        if len(pagos):
+            fig = go.Figure(go.Scatter(
+                x=pagos.valor_mercado_eur, y=pagos.valor_pago_eur, mode="markers",
+                marker=dict(size=7, color=np.where(razao > 1, E.ACIMA, E.ABAIXO), opacity=.75,
+                            line=dict(color=E.BG, width=1)),
+                customdata=np.c_[pagos.nome, pagos.de_clube.fillna("?"), pagos.para_clube.fillna("?")],
+                hovertemplate="%{customdata[0]}<br>%{customdata[1]} → %{customdata[2]}"
+                              "<br>Pago € %{y:,.0f}<br>Mercado € %{x:,.0f}<extra></extra>"))
+            m = [max(1e5, pagos.valor_mercado_eur.min()), pagos.valor_mercado_eur.max()]
+            fig.add_trace(go.Scatter(x=m, y=m, mode="lines", line=dict(color=E.MUTED, dash="dot", width=1),
+                                     hoverinfo="skip"))
+            fig.update_layout(height=220, showlegend=False,
+                              xaxis=E.eixo_log(True, title="Valor de mercado na época"),
+                              yaxis=E.eixo_log(True, title="Valor pago"))
+            st.plotly_chart(fig, config=CFG, width="stretch")
+            st.markdown('<div class="nota">Acima da linha pontilhada, o clube pagou mais que o valor de mercado '
+                        '(laranja); abaixo, menos. Só compras definitivas.</div>', unsafe_allow_html=True)
+
+    show = pd.DataFrame({
+        "Data": df.data, "Jogador": df.nome, "De": df.de_clube, "Para": df.para_clube,
+        "Tipo": df.tipo_pt + np.where(df.estimado, " (estimado)", ""),
+        "Pago": np.where(df.tipo.isin(["definitiva_com_valor", "compra_apos_emprestimo", "emprestimo_com_taxa"]),
+                         df.valor_pago_eur.map(eur), "–"),
+        "Mercado": df.valor_mercado_eur.map(eur),
+        "Pago / mercado": (df.valor_pago_eur / df.valor_mercado_eur).where(
+            df.tipo.isin(["definitiva_com_valor", "compra_apos_emprestimo"]) & (df.valor_pago_eur > 0)
+        ).map(lambda r: "–" if pd.isna(r) else f"{r:.2f}x".replace(".", ",")),
+    }).sort_values("Data", ascending=False)
+    ev = st.dataframe(show, hide_index=True, width="stretch", height=480, on_select="rerun",
+                      selection_mode="single-row",
+                      column_config={"Data": st.column_config.DateColumn(format="DD/MM/YYYY")})
+    st.markdown('<div class="nota">"Estimado": na base histórica (antes de jul/2026) empréstimo e transferência '
+                'gratuita não vêm separados; o tipo foi deduzido pelo padrão de ida e volta. Nas transferências da '
+                'coleta própria, a data é aproximada (início da janela ou semana em que apareceu).</div>',
+                unsafe_allow_html=True)
+    if ev.selection.rows:
+        jid = df.loc[show.index[ev.selection.rows[0]], "jogador_id"]
+        if jid in set(J.jogador_id):
+            abrir_jogador(jid)
+        else:
+            st.info("Esse jogador não está hoje em nenhum clube das 31 ligas monitoradas.")
+
+
+# ------------------------------------------------------------------ Variação
+def pagina_variacao():
+    st.markdown(E.hero("Variação de valor", "Quem mais ganhou e quem mais perdeu valor de mercado no período.", META),
+                unsafe_allow_html=True)
+    janela = st.segmented_control("Período", ["30 dias", "90 dias", "180 dias", "1 ano"], default="180 dias")
+    d = {"30 dias": 30, "90 dias": 90, "180 dias": 180, "1 ano": 365}[janela or "180 dias"]
+    with st.expander("Filtros", expanded=False):
+        df = filtros(J, "var", com_valor=False)
+    ce, cp = f"var_{d}d_eur", f"var_{d}d_pct"
+    df = df[df[ce].notna()]
+
+    def barras(sub, cor):
+        sub = sub.iloc[::-1]
+        fig = go.Figure(go.Bar(
+            x=sub[ce].abs(), y=sub.nome + "  ·  " + sub.clube.fillna(""), orientation="h",
+            marker=dict(color=cor, cornerradius=4), customdata=np.c_[sub[cp], sub.valor_mercado_eur, sub.jogador_id],
+            text=[("+" if v > 0 else "−") + eur(abs(v)) for v in sub[ce]], textposition="outside", cliponaxis=False,
+            textfont=dict(color=E.TEXT, size=11),
+            hovertemplate="%{y}<br>%{customdata[0]:+.0f}%, hoje € %{customdata[1]:,.0f}<extra></extra>"))
+        fig.update_layout(height=470, margin=dict(l=0, r=70, t=0, b=0),
+                          xaxis=dict(visible=False, range=[0, sub[ce].abs().max() * 1.3]),
+                          yaxis=dict(tickfont=dict(color=E.TEXT)))
+        return fig
+
+    a, b = st.columns(2, gap="large")
+    with a:
+        st.markdown("## Maiores valorizações")
+        ev1 = st.plotly_chart(barras(df.nlargest(15, ce), E.ABAIXO), config=CFG, on_select="rerun",
+                              selection_mode="points", key="val_up", width="stretch")
+    with b:
+        st.markdown("## Maiores desvalorizações")
+        ev2 = st.plotly_chart(barras(df.nsmallest(15, ce), E.ACIMA), config=CFG, on_select="rerun",
+                              selection_mode="points", key="val_down", width="stretch")
+    for ev in (ev1, ev2):
+        pts = (ev.selection or {}).get("points", []) if ev else []
+        if pts and pts[0].get("customdata"):
+            abrir_jogador(pts[0]["customdata"][2])
+
+    show = pd.DataFrame({"Jogador": df.nome, "Idade": df.idade.round(0).astype("Int64"), "Posição": df.posicao_pt,
+                         "Clube": df.clube, "Liga": df.nome_liga, "Valor atual": df.valor_mercado_eur / 1e6,
+                         "Variação": df[ce] / 1e6, "Variação %": df[cp]}).sort_values("Variação", ascending=False)
+    ev = st.dataframe(show, hide_index=True, width="stretch", height=420, on_select="rerun", selection_mode="single-row",
+                      column_config={"Valor atual": st.column_config.NumberColumn(format="€ %.1f mi"),
+                                     "Variação": st.column_config.NumberColumn(format="%+.1f mi"),
+                                     "Variação %": st.column_config.NumberColumn(format="%+.0f%%")})
+    if ev.selection.rows:
+        abrir_jogador(df.loc[show.index[ev.selection.rows[0]], "jogador_id"])
+
+
+# ------------------------------------------------------------------ Favoritos
+def pagina_favoritos():
+    favs = st.session_state.get("favs")
+    if favs is None:
+        st.info("Carregando seus favoritos…")
+        return
+    st.markdown(E.hero("Favoritos", "Os jogadores que você marcou com a estrela, por posição. A lista fica salva "
+                       "neste navegador e os números se atualizam toda semana.", META), unsafe_allow_html=True)
+    F = J[J.jogador_id.isin(favs)].copy()
+    if F.empty:
+        st.markdown('<div class="nota">Nenhum favorito ainda. Abra um jogador e clique em ☆ Favoritar.</div>',
+                    unsafe_allow_html=True)
+        return
+    F["ordem"] = F.grupo_pos.map({g: i for i, g in enumerate(ORDEM_POS)}).fillna(99)
+    st.markdown(E.faixa([
+        (len(F), "jogadores na lista", ""),
+        (eur(F.valor_mercado_eur.sum()), "em valor de mercado somado", ""),
+        (eur(F.valor_previsto_eur.sum()), "pelo modelo", "pos" if F.valor_previsto_eur.sum() > F.valor_mercado_eur.sum() else "neg"),
+    ]), unsafe_allow_html=True)
+    for grupo, G in F.sort_values(["ordem", "valor_mercado_eur"], ascending=[True, False]).groupby("ordem", sort=True):
+        nome_g = G.grupo_pos.iloc[0] if isinstance(G.grupo_pos.iloc[0], str) else "Outros"
+        st.markdown(f"## {nome_g}{'s' if not nome_g.endswith('s') else ''} ({len(G)})")
+        show = pd.DataFrame({
+            "Jogador": G.nome, "Idade": G.idade.round(0).astype("Int64"), "Posição": G.posicao_pt, "Clube": G.clube,
+            "Liga": G.nome_liga, "Minutos": G.minutos.astype("Int64"), "G+A": (G.gols + G.assistencias).astype("Int64"),
+            "Mercado": G.valor_mercado_eur / 1e6, "Modelo": G.valor_previsto_eur / 1e6, "Diferença": G.gap_pct,
+            "Variação 90 dias": G.var_90d_pct, "Contrato até": pd.to_datetime(G.contrato_ate).dt.strftime("%m/%Y")})
+        ev = st.dataframe(show, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
+                          key=f"fav_{grupo}",
+                          column_config={"Mercado": st.column_config.NumberColumn(format="€ %.1f mi"),
+                                         "Modelo": st.column_config.NumberColumn(format="€ %.1f mi"),
+                                         "Diferença": st.column_config.NumberColumn(format="%+.0f%%"),
+                                         "Variação 90 dias": st.column_config.NumberColumn(format="%+.0f%%")})
+        if ev.selection.rows:
+            abrir_jogador(G.iloc[ev.selection.rows[0]].jogador_id)
+    st.divider()
+    c1, c2 = st.columns([2, 1], vertical_alignment="bottom")
+    rot = dict(zip(F.jogador_id, F.rotulo))
+    tirar = c1.multiselect("Remover da lista", F.jogador_id.tolist(), format_func=lambda i: rot.get(i, str(i)),
+                           placeholder="Escolha jogadores")
+    if c2.button("Remover", disabled=not tirar, width="stretch"):
+        st.session_state["favs"] = [f for f in favs if f not in tirar]
+        salvar_favoritos()
+        st.rerun()
+    csv = F.sort_values("ordem")[["nome", "posicao_pt", "idade", "clube", "nome_liga", "valor_mercado_eur",
+                                  "valor_previsto_eur", "gap_pct", "contrato_ate"]].to_csv(index=False).encode("utf-8")
+    st.download_button("Baixar lista (CSV)", csv, "favoritos.csv", "text/csv")
+
+
+# ------------------------------------------------------------------ Sobre
+def pagina_sobre():
+    st.markdown(E.hero("Como o modelo funciona",
+                       "Um modelo de gradient boosting estima o valor de mercado a partir de perfil, contexto e "
+                       "desempenho. O que importa no radar é onde ele discorda do mercado.", META),
+                unsafe_allow_html=True)
+    st.markdown(E.faixa([
+        (f"{M['n_jogadores']:,}".replace(",", "."), "jogadores no treino", ""),
+        (f"{M['spearman']:.2f}", "acerto da ordem (Spearman)", ""),
+        (f"{M['r2_log']:.2f}", "R² em log", ""),
+        (f"{M['erro_mediano_pct']:.0f}%", "erro mediano", ""),
+        (f"{M['dentro_faixa_p10_p90_pct']:.0f}%", "dos valores dentro da faixa", ""),
+    ]), unsafe_allow_html=True)
+    a, b = st.columns([1.1, 1], gap="large")
+    with a:
+        st.markdown("## O que mais pesa")
+        imp = pd.Series(M["importancia"]).head(12).iloc[::-1]
+        fig = go.Figure(go.Bar(x=imp.values * 100, y=imp.index, orientation="h",
+                               marker=dict(color=E.T_DEF, cornerradius=4), text=[f"{v * 100:.0f}%" for v in imp.values],
+                               textposition="outside", cliponaxis=False, textfont=dict(color=E.TEXT),
+                               hovertemplate="%{y}: %{x:.1f}%<extra></extra>"))
+        fig.update_layout(height=400, xaxis=dict(visible=False), margin=dict(l=0, r=40, t=0, b=0),
+                          yaxis=dict(tickfont=dict(color=E.TEXT)))
+        st.plotly_chart(fig, config=CFG, width="stretch")
+    with b:
+        st.markdown("## Método")
+        st.markdown(f"""
+- **Previsões fora da amostra.** Validação cruzada agrupada por clube (5 partes): cada jogador é estimado por
+  um modelo que não viu ninguém do clube dele.
+- **Sem vazamento.** A força do clube e da liga usa valores de antes de julho de 2026, e não o valor atual do
+  próprio jogador.
+- **Comparável entre ligas.** As ligas estão em pontos diferentes da temporada, então o modelo usa proporções
+  (parte dos minutos do time, taxas por 90) em vez de totais.
+- **Faixa calibrada.** Modelos de quantil (10% e 90%) ajustados para cobrir 80% dos casos fora da amostra
+  (fator {M.get('fator_calibracao_faixa', 1):.2f}).
+""")
+        st.markdown("## Erro por região")
+        st.dataframe(pd.DataFrame([{"Região": k, "Jogadores": v["n"], "Erro mediano": v["erro_mediano_pct"]}
+                                   for k, v in M["por_continente"].items()]), hide_index=True, width="stretch",
+                     column_config={"Erro mediano": st.column_config.NumberColumn(format="%.0f%%")})
+    st.markdown("## Limites")
+    st.markdown("""
+- O alvo é o valor do Transfermarkt, que é uma estimativa e não o preço de uma venda. O modelo aponta onde os
+  números divergem do mercado; lesões, potencial e vídeo continuam sendo trabalho do scout.
+- É generoso com veteranos que ainda jogam muito (a idade pesa menos do que o mercado costuma pesar) e
+  conservador com as estrelas mais caras: modelos de árvore não extrapolam acima dos maiores valores que já viram.
+- As estatísticas cobrem só a liga nacional, sem copas e torneios continentais.
+""")
+    st.markdown('<div class="nota">Fontes: Transfermarkt (coleta própria semanal) e transfermarkt-datasets '
+                '(histórico até jul/2026). Projeto de estudo, sem fins comerciais.</div>', unsafe_allow_html=True)
+
+
+PG_RADAR = st.Page(pagina_radar, title="Radar", default=True)
+PG_JOGADOR = st.Page(pagina_jogador, title="Jogador", url_path="jogador")
+PG_TRANSF = st.Page(pagina_transferencias, title="Transferências", url_path="transferencias")
+PG_VAR = st.Page(pagina_variacao, title="Variação de valor", url_path="variacao")
+PG_SOBRE = st.Page(pagina_sobre, title="Como funciona", url_path="modelo")
+PG_FAV = st.Page(pagina_favoritos, title="Favoritos", url_path="favoritos")
+carregar_favoritos()
+gravar_pendente()
+st.navigation([PG_RADAR, PG_JOGADOR, PG_FAV, PG_TRANSF, PG_VAR, PG_SOBRE], position="top").run()

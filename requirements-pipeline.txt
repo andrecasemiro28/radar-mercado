@@ -1,0 +1,7 @@
+requests
+beautifulsoup4
+lxml
+pandas>=2.2
+numpy
+scikit-learn
+lightgbm
