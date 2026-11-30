@@ -42,7 +42,8 @@ ORDEM_POS = ["Goleiro", "Zagueiro", "Lateral", "Volante", "Meia", "Ponta", "Atac
 
 # ------------------------------------------------------------------ dados
 @st.cache_data(show_spinner="Carregando dados…")
-def carregar():
+def carregar(versao):
+    """`versao` = data de modificação dos arquivos: quando a atualização semanal chega, o cache é refeito."""
     A = pd.read_csv(D / "jogadores_atual.csv")
     P = pd.read_csv(D / "previsoes.csv")
     V = pd.read_csv(D / "variacao_valor.csv")
@@ -67,7 +68,7 @@ def carregar():
     return J, H, T, S, M, PF, BT, BTJ
 
 
-J, H, T, S, M, PF, BT, BTJ = carregar()
+J, H, T, S, M, PF, BT, BTJ = carregar(max(f.stat().st_mtime for f in D.glob("*")))
 FEATS = ["idade", "pct_minutos", "gols_p90", "assist_p90", "titular_pct", "forca_clube", "altura_cm"]
 
 
