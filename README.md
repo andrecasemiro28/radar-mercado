@@ -1,4 +1,11 @@
-# Radar de Mercado · valor de mercado e monitoramento em 31 ligas
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo_empilhado.png">
+    <img src="assets/logo_empilhado_claro.png" alt="Radar de Mercado" width="380">
+  </picture>
+</p>
+
+# Radar de Mercado: valor de mercado e monitoramento em 31 ligas
 
 App de **valor de mercado** e **monitoramento de mercado** para contratações, cobrindo **31 ligas em 5 continentes** (Europa, América do Sul, América do Norte, Ásia e Oceania). Os dados se atualizam toda semana.
 
@@ -73,6 +80,7 @@ streamlit run app.py
 ├── backtest.py              # teste no passado (2022-2025)
 ├── atualizar.ps1            # rotina semanal (coleta → modelo → git push)
 ├── ligas.csv                # as 31 ligas monitoradas
+├── assets/                  # logo (SVG e PNG)
 └── data/processed/          # o que o app lê
 ```
 

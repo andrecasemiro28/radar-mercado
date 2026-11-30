@@ -10,7 +10,9 @@ import streamlit as st
 import estilo as E
 from streamlit_js_eval import streamlit_js_eval
 
-st.set_page_config(page_title="Radar de Mercado", page_icon="⚽", layout="wide")
+ASSETS = Path(__file__).parent / "assets"
+st.set_page_config(page_title="Radar de Mercado", page_icon=str(ASSETS / "favicon_64.png"), layout="wide")
+st.logo(str(ASSETS / "logo_nav.png"), size="large")
 st.markdown(E.CSS, unsafe_allow_html=True)
 E.plotly_tema()
 CFG = {"displayModeBar": False}
