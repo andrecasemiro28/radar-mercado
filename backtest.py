@@ -29,8 +29,9 @@ POS_GRUPO = {"Goalkeeper": "Goleiro", "Centre-Back": "Zagueiro", "Left-Back": "L
              "Left Midfield": "Meia", "Right Midfield": "Meia", "Left Winger": "Ponta", "Right Winger": "Ponta",
              "Centre-Forward": "Atacante", "Second Striker": "Atacante"}
 CATEG = ["posicao", "grupo_posicao", "liga", "pe"]
-NUM = ["idade", "altura_cm", "pct_minutos", "pct_jogos", "gols_p90", "assist_p90", "ga_p90",
-       "forca_clube", "forca_liga"]
+NUM = ["idade_ate_28", "anos_apos_28", "anos_restantes", "min_x_anos_rest", "ga_x_anos_rest",
+       "altura_cm", "pct_minutos", "pct_jogos", "gols_p90", "assist_p90", "ga_p90", "forca_clube", "forca_liga"]
+MONOTONO = {"anos_apos_28": -1, "anos_restantes": 1, "min_x_anos_rest": 1, "ga_x_anos_rest": 1}
 
 
 def carregar():
@@ -76,6 +77,11 @@ def montar_coorte(t0, V, P, A):
     D["ga_p90"] = (D.gols + D.assistencias) / m90
     D["idade"] = (t0 - D.date_of_birth).dt.days / 365.25
     D = D[D.idade.between(16, 40) & (D.valor0 > 0)]
+    D["idade_ate_28"] = D.idade.clip(upper=28)
+    D["anos_apos_28"] = (D.idade - 28).clip(lower=0)
+    D["anos_restantes"] = (35 - D.idade).clip(lower=0)
+    D["min_x_anos_rest"] = D.pct_minutos.fillna(0) * D.anos_restantes
+    D["ga_x_anos_rest"] = D.ga_p90.fillna(0) * D.anos_restantes
     # força do clube = mediana dos colegas (sem o próprio jogador); da liga = mediana dos clubes
     def loo_med(s):
         vals = s.values
@@ -99,13 +105,17 @@ def montar_coorte(t0, V, P, A):
 def prever(D):
     X, y = D[CATEG + NUM], D.y
     params = dict(n_estimators=600, learning_rate=0.03, num_leaves=31, min_child_samples=20, subsample=0.8,
-                  subsample_freq=1, colsample_bytree=0.8, reg_lambda=1.0, random_state=42, verbose=-1)
-    prev, p10 = pd.Series(index=D.index, dtype=float), pd.Series(index=D.index, dtype=float)
+                  subsample_freq=1, colsample_bytree=0.8, reg_lambda=1.0, random_state=42, verbose=-1,
+                  monotone_constraints=[MONOTONO.get(f, 0) for f in CATEG + NUM],
+                  monotone_constraints_method="advanced")
+    prev = pd.Series(index=D.index, dtype=float)
     for tr, te in GroupKFold(5).split(X, y, D.clube_id):
         m = lgb.LGBMRegressor(**params).fit(X.iloc[tr], y.iloc[tr])
         prev.iloc[te] = m.predict(X.iloc[te])
-        q = lgb.LGBMRegressor(**params, objective="quantile", alpha=0.1).fit(X.iloc[tr], y.iloc[tr])
-        p10.iloc[te] = q.predict(X.iloc[te])
+    # mesma faixa do app: quantil 10% dos erros por faixa de idade e de valor
+    res = y - prev
+    grupo = pd.cut(D.idade, [0, 21, 24, 28, 31, 50]).astype(str) + "|" + pd.qcut(prev, 4, labels=False).astype(str)
+    p10 = prev + res.groupby(grupo).transform(lambda r: r.quantile(.10))
     D = D.copy()
     D["previsto"] = np.expm1(prev)
     D["gap_pct"] = (D.previsto / D.valor0 - 1) * 100

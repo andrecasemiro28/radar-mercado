@@ -32,17 +32,18 @@ STREAMLIT CLOUD ◄───┘  app.py lê os dados publicados
 ### Modelo
 
 - **Alvo:** log do valor de mercado.
+- **Idade com peso de contratação:** "anos até os 28" e "anos acima dos 28" com restrição monotônica (depois do auge, mais velho nunca vale mais) e interações de minutos e produção com os anos de carreira pela frente.
 - **Variáveis:** idade, posição, altura, pé, liga, continente, força do clube e da liga (defasada, sem usar o valor atual do próprio jogador), minutos, % dos minutos do time, gols e assistências por 90, % como titular, contrato restante, estrangeiro na liga, dupla nacionalidade e jogos pela seleção.
 - **Validação:** `GroupKFold` por **clube**. Cada jogador é previsto por um modelo que não viu nenhum colega de clube dele, por isso a diferença entre o valor previsto e o de mercado é uma informação fora da amostra.
-- **Incerteza:** modelos de quantil (p10 e p90). A oportunidade só é considerada **robusta** quando até o p10 supera o valor de mercado.
+- **Incerteza:** faixa de 80% a partir dos erros fora da amostra, separada por idade e faixa de valor. A oportunidade só é considerada **robusta** quando até o p10 supera o valor de mercado.
 - **Explicação:** contribuições SHAP nativas do LightGBM (`pred_contrib`).
 
 ### Teste no passado (backtest)
 
 O modelo foi recriado em julho de 2022, 2023, 2024 e 2025, só com o que se sabia em cada data, em 14 ligas europeias (31.661 casos). Nos 12 meses seguintes:
 
-- Os **20% mais baratos** segundo o modelo valorizaram, em média, **20% acima do esperado para a idade**. Os 20% mais caros ficaram em **−2%**.
-- As **oportunidades robustas** valorizaram **19% a mais** que os demais jogadores, comparando mesma idade, liga e ano. A vantagem aparece em todas as faixas de idade e nos quatro anos testados.
+- Os **20% mais baratos** segundo o modelo valorizaram, em média, **21% acima do esperado para a idade**. Os 20% mais caros ficaram em **−3%**.
+- As **oportunidades robustas** valorizaram **27% a mais** que os demais jogadores, comparando mesma idade, liga e ano. A vantagem aparece em todas as faixas de idade e nos quatro anos testados.
 
 `python backtest.py` refaz o teste (gera `data/processed/backtest.json`).
 

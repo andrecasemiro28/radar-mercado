@@ -35,11 +35,17 @@ POS_GRUPO = {
 CATEG = ["posicao", "grupo_posicao", "liga", "continente", "pe"]
 # Contagens brutas (minutos, gols) não entram: as ligas estão em pontos diferentes da
 # temporada (Europa na 13ª rodada, Brasil/MLS no fim). Usamos proporções e taxas por 90.
-NUM = ["idade", "altura_cm", "contrato_meses", "pct_minutos", "pct_jogos",
+# Idade entra em duas partes: até os 28 (livre) e anos acima dos 28 (restrição monotônica:
+# depois do auge, ficar mais velho nunca pode aumentar o valor). Mais duas interações dizem ao
+# modelo que minutos e produção de um jogador com poucos anos de carreira pela frente valem menos.
+NUM = ["idade_ate_28", "anos_apos_28", "anos_restantes", "min_x_anos_rest", "ga_x_anos_rest",
+       "altura_cm", "contrato_meses", "pct_minutos", "pct_jogos",
        "gols_p90", "assist_p90", "ga_p90", "titular_pct",
        "forca_clube", "forca_liga", "estrangeiro", "dupla_nacionalidade", "convocacoes"]
 ROTULOS = {
-    "idade": "Idade", "altura_cm": "Altura", "contrato_meses": "Contrato restante",
+    "idade": "Idade", "idade_ate_28": "Idade (até 28)", "anos_apos_28": "Anos acima dos 28",
+    "anos_restantes": "Anos de carreira pela frente", "min_x_anos_rest": "Minutos x anos pela frente",
+    "ga_x_anos_rest": "G+A x anos pela frente", "altura_cm": "Altura", "contrato_meses": "Contrato restante",
     "minutos": "Minutos na liga", "jogos": "Jogos", "pct_jogos": "Jogos (% da temporada)", "pct_minutos": "% dos minutos do time",
     "gols_p90": "Gols por 90", "assist_p90": "Assistências por 90", "ga_p90": "G+A por 90",
     "gols": "Gols", "assistencias": "Assistências", "titular_pct": "% de jogos como titular",
@@ -60,8 +66,13 @@ def preparar(A: pd.DataFrame) -> pd.DataFrame:
     A["assist_p90"] = A.assistencias / m90
     A["ga_p90"] = (A.gols + A.assistencias) / m90
     A["titular_pct"] = ((A.jogos - A.entrou) / A.jogos.where(A.jogos > 0)).clip(0, 1)
+    A["idade_ate_28"] = A.idade.clip(upper=28)
+    A["anos_apos_28"] = (A.idade - 28).clip(lower=0)
+    A["anos_restantes"] = (35 - A.idade).clip(lower=0)  # carreira típica até ~35
     A["pct_minutos"] = A.minutos / A.groupby("clube_id").minutos.transform("max").replace(0, np.nan)
     A["pct_jogos"] = A.jogos / A.groupby("liga").jogos.transform("max").replace(0, np.nan)
+    A["min_x_anos_rest"] = A.pct_minutos.fillna(0) * A.anos_restantes
+    A["ga_x_anos_rest"] = A.ga_p90.fillna(0) * A.anos_restantes
     # força do clube/liga: valores DEFASADOS (base histórica, até jun/2026), para não
     # usar o valor atual do próprio jogador como pista do alvo
     A = A.merge(forca_defasada(), on="clube_id", how="left")
@@ -92,10 +103,15 @@ def forca_defasada():
     return f.rename("forca_clube").rename_axis("clube_id").reset_index()
 
 
+MONOTONO = {"anos_apos_28": -1, "anos_restantes": 1, "min_x_anos_rest": 1, "ga_x_anos_rest": 1}
+
+
 def params(alpha=None):
+    feats = CATEG + NUM
     p = dict(n_estimators=700, learning_rate=0.03, num_leaves=31, min_child_samples=20,
              subsample=0.8, subsample_freq=1, colsample_bytree=0.8, reg_lambda=1.0,
-             random_state=SEED, verbose=-1)
+             random_state=SEED, verbose=-1,
+             monotone_constraints=[MONOTONO.get(f, 0) for f in feats], monotone_constraints_method="advanced")
     if alpha is not None:
         p.update(objective="quantile", alpha=alpha)
     return p
@@ -110,15 +126,15 @@ def treinar(A: pd.DataFrame):
         m = lgb.LGBMRegressor(**params()).fit(X.iloc[tr], y.iloc[tr])
         oof.iloc[te, 0] = m.predict(X.iloc[te])
         contrib[te] = m.predict(X.iloc[te], pred_contrib=True)
-        for j, a in ((1, .1), (2, .9)):
-            q = lgb.LGBMRegressor(**params(a)).fit(X.iloc[tr], y.iloc[tr])
-            oof.iloc[te, j] = q.predict(X.iloc[te])
-    # calibração da faixa (estilo conformal): alarga p10/p90 até cobrirem 80% fora da amostra
-    lo, hi = (oof.prev - oof.p10).clip(lower=0.01), (oof.p90 - oof.prev).clip(lower=0.01)
-    for k in np.arange(1, 4, 0.02):
-        if ((y >= oof.prev - k * lo) & (y <= oof.prev + k * hi)).mean() >= 0.80:
-            break
-    oof["p10"], oof["p90"] = oof.prev - k * lo, oof.prev + k * hi
+    # faixa de incerteza (conformal por grupo): quantis 10% e 90% dos erros fora da amostra,
+    # calculados separadamente por faixa de idade e de valor, onde o erro tem tamanhos diferentes
+    res = y - oof.prev
+    grupo = (pd.cut(A.idade, [0, 21, 24, 28, 31, 50]).astype(str) + "|"
+             + pd.qcut(oof.prev, 4, labels=False).astype(str))
+    q10 = res.groupby(grupo).transform(lambda r: r.quantile(.10))
+    q90 = res.groupby(grupo).transform(lambda r: r.quantile(.90))
+    oof["p10"], oof["p90"] = oof.prev + q10, oof.prev + q90
+    k = 1.0
     # métricas
     err = oof.prev - y
     real, prev = np.expm1(y), np.expm1(oof.prev)

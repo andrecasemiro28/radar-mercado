@@ -829,8 +829,11 @@ def pagina_sobre():
   próprio jogador.
 - **Comparável entre ligas.** As ligas estão em pontos diferentes da temporada, então o modelo usa proporções
   (parte dos minutos do time, taxas por 90) em vez de totais.
-- **Faixa calibrada.** Modelos de quantil (10% e 90%) ajustados para cobrir 80% dos casos fora da amostra
-  (fator {M.get('fator_calibracao_faixa', 1):.2f}).
+- **Idade com peso de contratação.** A idade entra como "anos até os 28" e "anos acima dos 28", com uma
+  restrição: depois do auge, ficar mais velho nunca aumenta o valor. Minutos e produção são multiplicados pelos
+  anos de carreira pela frente, porque o mercado paga pelo futuro.
+- **Faixa calibrada.** Os erros fora da amostra definem a faixa de 80%, separada por faixa de idade e de valor.
+  Uma oportunidade só é "robusta" quando até o cenário pessimista supera o mercado.
 """)
         st.markdown("## Erro por região")
         st.dataframe(pd.DataFrame([{"Região": k, "Jogadores": v["n"], "Erro mediano": v["erro_mediano_pct"]}
@@ -840,8 +843,9 @@ def pagina_sobre():
     st.markdown("""
 - O alvo é o valor do Transfermarkt, que é uma estimativa e não o preço de uma venda. O modelo aponta onde os
   números divergem do mercado; lesões, potencial e vídeo continuam sendo trabalho do scout.
-- É generoso com veteranos que ainda jogam muito (a idade pesa menos do que o mercado costuma pesar) e
-  conservador com as estrelas mais caras: modelos de árvore não extrapolam acima dos maiores valores que já viram.
+- É conservador com as estrelas mais caras: modelos de árvore não extrapolam acima dos maiores valores que já viram.
+- Veteranos ainda podem aparecer com valor do modelo acima do mercado; no teste no passado, a vantagem do radar
+  é bem maior entre jogadores de até 30 anos.
 - As estatísticas cobrem só a liga nacional, sem copas e torneios continentais.
 """)
     st.markdown('<div class="nota">Fontes: Transfermarkt (coleta própria semanal) e transfermarkt-datasets '

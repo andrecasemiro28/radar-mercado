@@ -7,11 +7,11 @@
       "quintis": {
         "1": {
           "mediana_var_pct": -16.666666666666664,
-          "acima_idade_pct": -6.666666666666654,
+          "acima_idade_pct": -6.666666666666665,
           "n": 2623
         },
         "2": {
-          "mediana_var_pct": -15.000000000000002,
+          "mediana_var_pct": -15.384615384615385,
           "acima_idade_pct": 0.0,
           "n": 2622
         },
@@ -27,34 +27,34 @@
         },
         "5": {
           "mediana_var_pct": 0.0,
-          "acima_idade_pct": 8.012344973464348,
+          "acima_idade_pct": 9.636681909851784,
           "n": 2622
         }
       },
       "robustas": {
-        "n": 1523,
+        "n": 1026,
         "mediana_var_pct": 0.0,
         "acima_idade_pct": 16.666666666666675
       },
       "demais": {
-        "mediana_var_pct": -12.5,
+        "mediana_var_pct": -11.111111111111116,
         "acima_idade_pct": 0.0
       },
-      "spearman_gap_cresc": 0.1374417071742649,
-      "pct_robustas_valorizaram": 37.42613263296126,
-      "pct_demais_valorizaram": 28.805661028650327
+      "spearman_gap_cresc": 0.14479124727019613,
+      "pct_robustas_valorizaram": 39.278752436647174,
+      "pct_demais_valorizaram": 29.00289615225486
     },
     "2023-07-01": {
       "n": 6769,
       "quintis": {
         "1": {
-          "mediana_var_pct": -11.111111111111116,
+          "mediana_var_pct": -12.5,
           "acima_idade_pct": -4.761904761904756,
           "n": 1354
         },
         "2": {
           "mediana_var_pct": -9.090909090909093,
-          "acima_idade_pct": 0.0,
+          "acima_idade_pct": -2.777777777777768,
           "n": 1354
         },
         "3": {
@@ -69,43 +69,43 @@
         },
         "5": {
           "mediana_var_pct": 0.0,
-          "acima_idade_pct": 3.4388151390291943,
+          "acima_idade_pct": 6.060606060606055,
           "n": 1354
         }
       },
       "robustas": {
-        "n": 794,
+        "n": 337,
         "mediana_var_pct": 0.0,
-        "acima_idade_pct": 7.7364509214168375
+        "acima_idade_pct": 6.060606060606055
       },
       "demais": {
-        "mediana_var_pct": -7.14285714285714,
+        "mediana_var_pct": -6.666666666666665,
         "acima_idade_pct": 0.0
       },
-      "spearman_gap_cresc": 0.07788447113545138,
-      "pct_robustas_valorizaram": 37.657430730478595,
-      "pct_demais_valorizaram": 34.77824267782427
+      "spearman_gap_cresc": 0.08907404606122389,
+      "pct_robustas_valorizaram": 39.16913946587537,
+      "pct_demais_valorizaram": 34.90360696517413
     },
     "2024-07-01": {
       "n": 6171,
       "quintis": {
         "1": {
-          "mediana_var_pct": -11.111111111111116,
-          "acima_idade_pct": -6.25,
+          "mediana_var_pct": -12.5,
+          "acima_idade_pct": -5.714285714285705,
           "n": 1235
         },
         "2": {
-          "mediana_var_pct": -15.000000000000002,
-          "acima_idade_pct": -4.0000000000000036,
+          "mediana_var_pct": -16.666666666666664,
+          "acima_idade_pct": -7.417990022744847,
           "n": 1234
         },
         "3": {
-          "mediana_var_pct": -12.5,
+          "mediana_var_pct": -11.111111111111116,
           "acima_idade_pct": 0.0,
           "n": 1234
         },
         "4": {
-          "mediana_var_pct": -6.458565330651467,
+          "mediana_var_pct": 0.0,
           "acima_idade_pct": 0.0,
           "n": 1234
         },
@@ -116,148 +116,148 @@
         }
       },
       "robustas": {
-        "n": 855,
+        "n": 522,
         "mediana_var_pct": 0.0,
-        "acima_idade_pct": 12.5
+        "acima_idade_pct": 17.84439527015391
       },
       "demais": {
         "mediana_var_pct": -9.999999999999998,
         "acima_idade_pct": 0.0
       },
-      "spearman_gap_cresc": 0.11096911086959163,
-      "pct_robustas_valorizaram": 37.19298245614035,
-      "pct_demais_valorizaram": 34.44319036869827
+      "spearman_gap_cresc": 0.1220416153014848,
+      "pct_robustas_valorizaram": 42.911877394636015,
+      "pct_demais_valorizaram": 34.07682775712516
     },
     "2025-07-01": {
       "n": 5610,
       "quintis": {
         "1": {
-          "mediana_var_pct": -13.18852677175688,
+          "mediana_var_pct": -14.28571428571429,
           "acima_idade_pct": -5.882352941176472,
           "n": 1122
         },
         "2": {
-          "mediana_var_pct": -14.28571428571429,
-          "acima_idade_pct": -4.0000000000000036,
+          "mediana_var_pct": -15.000000000000002,
+          "acima_idade_pct": -2.159684829170372,
           "n": 1122
         },
         "3": {
-          "mediana_var_pct": -16.666666666666664,
+          "mediana_var_pct": -12.0,
           "acima_idade_pct": 0.0,
           "n": 1122
         },
         "4": {
-          "mediana_var_pct": -6.25,
+          "mediana_var_pct": -9.999999999999998,
           "acima_idade_pct": 0.0,
           "n": 1122
         },
         "5": {
           "mediana_var_pct": 0.0,
-          "acima_idade_pct": 7.84604411275005,
+          "acima_idade_pct": 11.99999999999999,
           "n": 1122
         }
       },
       "robustas": {
-        "n": 820,
+        "n": 481,
         "mediana_var_pct": 0.0,
-        "acima_idade_pct": 10.747935136856878
+        "acima_idade_pct": 8.000000000000007
       },
       "demais": {
         "mediana_var_pct": -11.111111111111116,
         "acima_idade_pct": 0.0
       },
-      "spearman_gap_cresc": 0.09277218037650309,
-      "pct_robustas_valorizaram": 35.24390243902439,
-      "pct_demais_valorizaram": 33.841336116910234
+      "spearman_gap_cresc": 0.10476064320932348,
+      "pct_robustas_valorizaram": 35.550935550935556,
+      "pct_demais_valorizaram": 33.905244687073505
     }
   },
   "total": {
     "robustas": {
-      "n": 3992,
+      "n": 2366,
       "mediana_var_pct": 0.0,
-      "acima_idade_pct": 12.5,
-      "pct_valorizaram": 36.97394789579158
+      "acima_idade_pct": 15.72751247156894,
+      "pct_valorizaram": 39.30684699915469
     },
     "demais": {
-      "n": 27669,
-      "mediana_var_pct": -10.71428571428571,
+      "n": 29295,
+      "mediana_var_pct": -9.999999999999998,
       "acima_idade_pct": 0.0,
-      "pct_valorizaram": 32.05030901008349
+      "pct_valorizaram": 32.135176651305684
     }
   },
   "quintis_total": {
     "1": {
       "mediana_var_pct": -14.28571428571429,
       "acima_idade_pct": -5.882352941176472,
-      "pct_valorizaram": 32.12819703189138,
-      "media_acima_idade_pct": -2.3024941391713627,
+      "pct_valorizaram": 31.2598673823808,
+      "media_acima_idade_pct": -2.7149724770059946,
       "n": 6334
     },
     "2": {
       "mediana_var_pct": -14.28571428571429,
       "acima_idade_pct": 0.0,
-      "pct_valorizaram": 29.09033480732786,
-      "media_acima_idade_pct": -0.7366849837750933,
+      "pct_valorizaram": 28.853442830069486,
+      "media_acima_idade_pct": -1.2108053300965649,
       "n": 6332
     },
     "3": {
       "mediana_var_pct": -12.5,
       "acima_idade_pct": 0.0,
-      "pct_valorizaram": 29.94787553309114,
-      "media_acima_idade_pct": 1.8040107406830597,
+      "pct_valorizaram": 30.65866371821197,
+      "media_acima_idade_pct": 2.816581374440741,
       "n": 6331
     },
     "4": {
       "mediana_var_pct": 0.0,
       "acima_idade_pct": 0.0,
-      "pct_valorizaram": 34.096651926721414,
-      "media_acima_idade_pct": 8.300929179869843,
+      "pct_valorizaram": 33.49652558433354,
+      "media_acima_idade_pct": 7.339458029998358,
       "n": 6332
     },
     "5": {
       "mediana_var_pct": 0.0,
-      "acima_idade_pct": 8.000000000000007,
-      "pct_valorizaram": 38.09222994314593,
-      "media_acima_idade_pct": 19.90851845463981,
+      "acima_idade_pct": 8.888888888888902,
+      "pct_valorizaram": 39.08717624763108,
+      "media_acima_idade_pct": 20.8767040820794,
       "n": 6332
     }
   },
   "por_idade": {
     "até 21": {
-      "robustas": 60.00000000000001,
+      "robustas": 100.0,
       "demais": 19.999999999999996,
-      "pct_val_robustas": 61.124121779859486,
-      "pct_val_demais": 53.142298925431454,
-      "n_robustas": 427
+      "pct_val_robustas": 60.854092526690394,
+      "pct_val_demais": 53.528131799813494,
+      "n_robustas": 281
     },
     "22-24": {
       "robustas": 19.999999999999996,
       "demais": 0.0,
-      "pct_val_robustas": 54.02298850574713,
-      "pct_val_demais": 46.86293436293436,
-      "n_robustas": 870
+      "pct_val_robustas": 54.166666666666664,
+      "pct_val_demais": 47.22476364745349,
+      "n_robustas": 528
     },
     "25-27": {
       "robustas": 0.0,
       "demais": 0.0,
-      "pct_val_robustas": 45.42372881355932,
-      "pct_val_demais": 38.70827285921625,
-      "n_robustas": 885
+      "pct_val_robustas": 44.78114478114478,
+      "pct_val_demais": 39.03356078540593,
+      "n_robustas": 594
     },
     "28-30": {
       "robustas": 0.0,
       "demais": -16.666666666666664,
-      "pct_val_robustas": 33.42354533152909,
-      "pct_val_demais": 23.10728381772515,
-      "n_robustas": 739
+      "pct_val_robustas": 31.359649122807014,
+      "pct_val_demais": 23.766433327642137,
+      "n_robustas": 456
     },
     "31+": {
-      "robustas": -22.22222222222222,
+      "robustas": -16.666666666666664,
       "demais": -33.333333333333336,
-      "pct_val_robustas": 8.96358543417367,
-      "pct_val_demais": 6.218316998986144,
-      "n_robustas": 1071
+      "pct_val_robustas": 12.6232741617357,
+      "pct_val_demais": 6.17093489663684,
+      "n_robustas": 507
     }
   },
-  "efeito_robusta_controlado_pct": 18.91537161693373
+  "efeito_robusta_controlado_pct": 26.597588172815435
 }
