@@ -315,19 +315,23 @@ def pagina_jogador():
     def dt(x, fmt="%m/%Y"):
         return pd.to_datetime(x).strftime(fmt) if pd.notna(x) else "–"
 
-    cnome, cbot = st.columns([3, 1.2], vertical_alignment="bottom")
+    cnome, cbot = st.columns([2.5, 1.7], vertical_alignment="bottom")
     cnome.markdown(f'<div class="nome-jog">{E.esc(p.nome)}</div>'
                    f'<div class="sub-jog"><b>{E.esc(p.posicao_pt)}</b> do <b>{E.esc(p.clube)}</b>, '
                    f'{E.esc(p.nome_liga)} ({E.esc(p.pais_pt)})</div>', unsafe_allow_html=True)
     eh_fav = jid in st.session_state.get("favs", [])
-    b1, b2 = cbot.columns(2)
+    b1, b2, b3 = cbot.columns(3)
     if b1.button("★ Favorito" if eh_fav else "☆ Favoritar", type="primary" if eh_fav else "secondary",
                  width="stretch", help="Salvo neste navegador. Veja a lista na aba Favoritos."):
         alternar_favorito(int(jid))
         st.rerun()
-    if b2.button("Ver parecidos", width="stretch", help="Abre o radar filtrado pelos jogadores de perfil parecido."):
+    if b2.button("Parecidos", width="stretch", help="Abre o radar filtrado pelos jogadores de perfil parecido."):
         st.session_state["parecido_com"] = int(jid)
         st.switch_page(PG_RADAR)
+    if b3.button("Comparar", width="stretch", help="Abre o comparador com este jogador."):
+        outros = [i for i in st.session_state.get("comparar", []) if i != int(jid)]
+        st.session_state["comparar"] = ([int(jid)] + outros)[:3]
+        st.switch_page(PG_CMP)
     pe = {"right": "Direito", "left": "Esquerdo", "both": "Ambos"}.get(p.pe, "–")
     ficha = [("Idade", f"{p.idade:.0f} anos" if pd.notna(p.idade) else "–"),
              ("Nacionalidade", p.nacionalidade if isinstance(p.nacionalidade, str) else "–"),
@@ -584,6 +588,245 @@ def pagina_variacao():
                                      "Variação %": st.column_config.NumberColumn(format="%+.0f%%")})
     if ev.selection.rows:
         abrir_jogador(df.loc[show.index[ev.selection.rows[0]], "jogador_id"])
+
+
+# ------------------------------------------------------------------ Clube
+PICO = (24, 29)  # faixa de idade em que o jogador costuma estar no auge
+TITULARES = {"Goleiro": 1, "Zagueiro": 2, "Lateral": 2, "Volante": 1, "Meia": 2, "Ponta": 2, "Atacante": 1}
+CORES_POS = {"Goleiro": E.T_OUT, "Zagueiro": E.T_DEF, "Lateral": E.T_FIM, "Volante": E.T_EMP,
+             "Meia": E.ABAIXO, "Ponta": E.ACIMA, "Atacante": E.TEXT}
+
+
+def diagnostico(E_, liga):
+    diag = []
+    for g in ORDEM_POS:
+        s = E_[E_.grupo_pos == g].sort_values("minutos", ascending=False)
+        n_tit = TITULARES[g]
+        tit = s.head(n_tit)
+        motivos, pontos = [], 0
+        if len(s) < n_tit + 1:
+            motivos.append(f"só {len(s)} no elenco")
+            pontos += 2
+        velhos = tit[tit.idade >= 31]
+        if len(velhos):
+            motivos.append("titular com " + " e ".join(f"{v:.0f}" for v in velhos.idade) + " anos")
+            pontos += len(velhos)
+        fim = tit[tit.contrato_meses.fillna(99) <= 12]
+        if len(fim):
+            motivos.append(f"{len(fim)} titular(es) com contrato terminando em até 12 meses")
+            pontos += len(fim)
+        ref = liga[liga.grupo_pos == g].groupby("clube_id").valor_previsto_eur.max().median()
+        melhor = tit.valor_previsto_eur.max()
+        if pd.notna(ref) and pd.notna(melhor) and melhor < 0.7 * ref:
+            motivos.append("titular abaixo do nível médio da liga, pelo modelo")
+            pontos += 2
+        diag.append((g, pontos, motivos, tit))
+    return sorted(diag, key=lambda d: -d[1])
+
+
+def pagina_clube():
+    clubes = (J.groupby(["clube_id", "clube", "nome_liga"]).valor_mercado_eur.sum()
+               .reset_index().sort_values("valor_mercado_eur", ascending=False))
+    rot = {r.clube_id: f"{r.clube}  ({r.nome_liga})" for r in clubes.itertuples()}
+    ids = clubes.clube_id.tolist()
+    padrao = st.session_state.get("clube_id") or next((c for c in ids if "Flamengo" in rot[c]), ids[0])
+    cid = st.selectbox("Clube", ids, index=ids.index(padrao) if padrao in ids else 0,
+                       format_func=lambda i: rot.get(i, str(i)), label_visibility="collapsed")
+    st.session_state["clube_id"] = cid
+    E_ = J[J.clube_id == cid].copy()
+    E_["pct_min"] = E_.minutos / max(E_.minutos.max(), 1) * 100
+    c0 = E_.iloc[0]
+    st.markdown(f'<div class="nome-jog">{E.esc(c0.clube)}</div><div class="sub-jog"><b>{E.esc(c0.nome_liga)}</b>, '
+                f'{E.esc(c0.pais_pt)}</div>', unsafe_allow_html=True)
+    jogaram = E_[E_.minutos > 0]
+    idade_min = np.average(jogaram.idade, weights=jogaram.minutos) if len(jogaram) else np.nan
+    estr = (E_.nacionalidade != E_.pais).mean() * 100
+    soma_mod, soma_mer = E_.valor_previsto_eur.sum(), E_.valor_mercado_eur.sum()
+    st.markdown(E.faixa([
+        (len(E_), "jogadores no elenco", ""),
+        (eur(soma_mer), "valor de mercado do elenco", ""),
+        (eur(soma_mod), "pelo modelo", "pos" if soma_mod > soma_mer else "neg"),
+        (f"{idade_min:.1f}".replace(".", ",") if pd.notna(idade_min) else "–", "idade média, ponderada pelos minutos", ""),
+        (f"{estr:.0f}%", "de estrangeiros", ""),
+    ]), unsafe_allow_html=True)
+
+    liga = J[(J.liga == c0.liga) & (J.minutos > 0)]
+    diag = diagnostico(E_, liga)
+    a1, a2 = st.columns([1.25, 1], gap="large")
+    with a1:
+        st.markdown("## Idade x minutos")
+        st.markdown(f'<div class="nota">A faixa clara marca a idade de auge ({PICO[0]} a {PICO[1]} anos). O tamanho do '
+                    'ponto é o valor de mercado. Clique em um jogador para abrir a análise.</div>', unsafe_allow_html=True)
+        fig = go.Figure()
+        fig.add_vrect(x0=PICO[0], x1=PICO[1], fillcolor=E.RAISED, opacity=.8, line_width=0, layer="below")
+        for g in ORDEM_POS:
+            s = E_[E_.grupo_pos == g]
+            if s.empty:
+                continue
+            fig.add_trace(go.Scatter(
+                x=s.idade, y=s.pct_min, mode="markers+text", name=g,
+                text=s.nome.str.split().str[-1], textposition="top center", textfont=dict(size=10, color=E.MUTED),
+                marker=dict(size=np.clip(np.sqrt(s.valor_mercado_eur.fillna(0) / 1e5) * 2.2, 7, 30), color=CORES_POS[g],
+                            line=dict(color=E.BG, width=1.5)),
+                customdata=np.c_[s.jogador_id, s.nome, s.posicao_pt, s.valor_mercado_eur.fillna(0),
+                                 pd.to_datetime(s.contrato_ate).dt.strftime("%m/%Y").fillna("–")],
+                hovertemplate="<b>%{customdata[1]}</b>, %{customdata[2]}<br>%{x:.0f} anos, %{y:.0f}% dos minutos "
+                              "do mais utilizado<br>€ %{customdata[3]:,.0f}, contrato até %{customdata[4]}<extra></extra>"))
+        fig.update_layout(height=460, xaxis=dict(title="Idade", range=[16, max(38, E_.idade.max() + 1)]),
+                          yaxis=dict(title="Minutos na liga (% do mais utilizado)", range=[-6, 112], ticksuffix="%"),
+                          legend=dict(orientation="h", y=-0.18), hovermode="closest")
+        ev = st.plotly_chart(fig, config=CFG, on_select="rerun", selection_mode="points", key="clube_pts",
+                             width="stretch")
+        pts = (ev.selection or {}).get("points", []) if ev else []
+        if pts and pts[0].get("customdata"):
+            abrir_jogador(pts[0]["customdata"][0])
+    with a2:
+        st.markdown("## Onde o elenco está carente")
+        for g, pontos, motivos, tit in diag:
+            cor = E.ACIMA if pontos >= 3 else (E.T_EMP if pontos else E.ABAIXO)
+            txt = "; ".join(motivos) if motivos else "sem alerta"
+            nomes = ", ".join(tit.nome.head(2)) or "ninguém"
+            st.markdown(f'<div style="display:flex;gap:12px;align-items:flex-start;padding:9px 0;border-bottom:1px '
+                        f'solid {E.LINE}"><div style="width:10px;height:10px;border-radius:50%;background:{cor};'
+                        f'margin-top:6px;flex:none"></div><div><b style="color:{E.TEXT}">{g}</b> '
+                        f'<span style="color:{E.FAINT}">({E.esc(nomes)})</span><br><span style="color:{E.MUTED};'
+                        f'font-size:.9rem">{E.esc(txt)}</span></div></div>', unsafe_allow_html=True)
+        st.markdown('<div class="nota" style="margin-top:8px">Laranja: prioridade; âmbar: atenção; ciano: sem alerta. '
+                    'Regras sobre os titulares de cada posição (quem mais jogou): idade, fim de contrato, número de '
+                    'opções e valor pelo modelo comparado aos titulares da mesma posição na liga.</div>',
+                    unsafe_allow_html=True)
+
+    st.markdown("## Reforços que cabem no orçamento")
+    carentes = [d[0] for d in diag if d[1] > 0] or ORDEM_POS[:1]
+    c1, c2, c3, c4 = st.columns([1.3, 1.4, 1, 1.4])
+    pos = c1.selectbox("Posição", ORDEM_POS, index=ORDEM_POS.index(carentes[0]))
+    teto = c2.select_slider("Até quanto pagar (valor de mercado)",
+                            options=[0.5e6, 1e6, 2e6, 3e6, 5e6, 8e6, 10e6, 15e6, 20e6, 30e6, 50e6, 80e6], value=5e6,
+                            format_func=eur)
+    idade_max = c3.slider("Idade máxima", 18, 35, 28)
+    regioes = c4.multiselect("Regiões", sorted(J.continente.dropna().unique()), placeholder="Todas")
+    tit_pos = E_[E_.grupo_pos == pos].sort_values("minutos", ascending=False).head(TITULARES[pos])
+    nivel = tit_pos.valor_previsto_eur.median() if len(tit_pos) else 0
+    nivel = 0 if pd.isna(nivel) else nivel
+    cand = J[(J.grupo_pos == pos) & (J.clube_id != cid) & (J.valor_mercado_eur <= teto) & (J.idade <= idade_max)
+             & (J.minutos >= 600) & J.valor_previsto_eur.notna()]
+    if regioes:
+        cand = cand[cand.continente.isin(regioes)]
+    cand = cand[cand.valor_previsto_eur >= nivel * 0.9].sort_values("gap_pct", ascending=False).head(25)
+    st.markdown(f'<div class="nota">{pos}s com valor de mercado até {eur(teto)}, até {idade_max} anos e pelo menos 600 '
+                f'minutos na temporada, que o modelo coloca no nível dos titulares atuais do clube ou acima '
+                f'({eur(nivel)}). Ordenados pela diferença para o mercado.</div>', unsafe_allow_html=True)
+    if cand.empty:
+        st.info("Ninguém com esses critérios. Aumente o orçamento ou a idade máxima.")
+        return
+    show = pd.DataFrame({"Jogador": cand.nome, "Idade": cand.idade.round(0).astype("Int64"), "Posição": cand.posicao_pt,
+                         "Clube": cand.clube, "Liga": cand.nome_liga, "Minutos": cand.minutos.astype("Int64"),
+                         "Contrato até": pd.to_datetime(cand.contrato_ate).dt.strftime("%m/%Y"),
+                         "Mercado": cand.valor_mercado_eur / 1e6, "Modelo": cand.valor_previsto_eur / 1e6,
+                         "Diferença": cand.gap_pct})
+    ev = st.dataframe(show, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
+                      key="clube_cand",
+                      column_config={"Mercado": st.column_config.NumberColumn(format="€ %.1f mi"),
+                                     "Modelo": st.column_config.NumberColumn(format="€ %.1f mi"),
+                                     "Diferença": st.column_config.NumberColumn(format="%+.0f%%")})
+    if ev.selection.rows:
+        abrir_jogador(cand.iloc[ev.selection.rows[0]].jogador_id)
+
+
+# ------------------------------------------------------------------ Comparar
+CORES_CMP = [E.T_DEF, E.T_EMP, E.T_FIM]
+METS_CMP = {"Parte dos minutos do time": "pct_min_clube", "Titularidade": "titular_pct", "Gols por 90": "gols_p90",
+            "Assistências por 90": "assist_p90", "Nível do clube": "forca_clube_v", "Valor pelo modelo": "valor_previsto_eur"}
+
+
+def cartao(p, cor):
+    gap = p.gap_pct
+    contrato = pd.to_datetime(p.contrato_ate).strftime("%m/%Y") if pd.notna(p.contrato_ate) else "–"
+    cls = "acima" if gap < 0 else ""
+    return (f'<div class="veredito" style="border-top:3px solid {cor}">'
+            f'<div style="font-size:1.5rem;font-weight:760;font-stretch:118%;color:{E.TEXT};line-height:1">{E.esc(p.nome)}</div>'
+            f'<div class="sub-jog" style="font-size:.92rem;margin:4px 0 12px">{E.esc(p.posicao_pt)}, {p.idade:.0f} anos<br>'
+            f'{E.esc(p.clube)} ({E.esc(p.nome_liga)})</div>'
+            f'<div class="topo" style="gap:22px"><div><div class="k">Mercado</div>'
+            f'<div class="val" style="font-size:1.4rem">{eur(p.valor_mercado_eur)}</div></div>'
+            f'<div><div class="k">Modelo</div><div class="val mod {cls}" style="font-size:1.4rem">'
+            f'{eur(p.valor_previsto_eur)}</div></div></div>'
+            f'<div class="k" style="margin-top:10px">{gap:+.0f}% sobre o mercado, contrato até {contrato}</div></div>')
+
+
+def pagina_comparar():
+    st.markdown(E.hero("Comparar jogadores", "Até três jogadores lado a lado: valor, perfil e carreira.", META),
+                unsafe_allow_html=True)
+    ids = J.sort_values("valor_mercado_eur", ascending=False).jogador_id.tolist()
+    rot = dict(zip(J.jogador_id, J.rotulo))
+    padrao = (st.session_state.get("comparar") or [f for f in st.session_state.get("favs", []) if f in rot][:3]
+              or ids[:2])
+    sel = st.multiselect("Jogadores", ids, default=[i for i in padrao if i in rot][:3], max_selections=3,
+                         format_func=lambda i: rot.get(i, str(i)), placeholder="Escolha até 3 jogadores")
+    st.session_state["comparar"] = sel
+    if len(sel) < 2:
+        st.info("Escolha pelo menos dois jogadores.")
+        return
+    P = J.set_index("jogador_id").loc[sel]
+    for c, (_, p), cor in zip(st.columns(len(sel)), P.iterrows(), CORES_CMP):
+        c.markdown(cartao(p, cor), unsafe_allow_html=True)
+
+    base = J.copy()
+    m90 = (base.minutos / 90).where(base.minutos >= 270)
+    base["gols_p90"], base["assist_p90"] = base.gols / m90, base.assistencias / m90
+    base["forca_clube_v"] = base.groupby("clube_id").valor_mercado_eur.transform("median")
+    base["pct_min_clube"] = base.minutos / base.groupby("clube_id").minutos.transform("max").replace(0, np.nan)
+    a, b = st.columns([1, 1.1], gap="large")
+    with a:
+        st.markdown("## Perfil")
+        fig = go.Figure()
+        for (jid, p), cor in zip(P.iterrows(), CORES_CMP):
+            grupo = base[base.grupo_pos == p.grupo_pos]
+            linha = base[base.jogador_id == jid].iloc[0]
+            vals = [float((grupo[c] < linha[c]).mean() * 100) if pd.notna(linha[c]) else 0 for c in METS_CMP.values()]
+            nomes = list(METS_CMP)
+            fig.add_trace(go.Scatterpolar(r=vals + vals[:1], theta=nomes + nomes[:1], name=p.nome,
+                                          line=dict(color=cor, width=2.5), fill="toself", opacity=.7,
+                                          hovertemplate="%{theta}: percentil %{r:.0f}<extra>" + E.esc(p.nome) + "</extra>"))
+        fig.update_layout(height=420, legend=dict(orientation="h", y=-0.12), margin=dict(l=50, r=50, t=20, b=20),
+                          polar=dict(bgcolor="rgba(0,0,0,0)",
+                                     radialaxis=dict(range=[0, 100], gridcolor=E.LINE, tickfont=dict(size=9), showline=False),
+                                     angularaxis=dict(gridcolor=E.LINE, tickfont=dict(color=E.TEXT, size=11))))
+        st.plotly_chart(fig, config=CFG, width="stretch")
+        st.markdown('<div class="nota">Percentil entre jogadores do mesmo grupo de posição, nas 31 ligas.</div>',
+                    unsafe_allow_html=True)
+    with b:
+        st.markdown("## Valor ao longo da carreira")
+        fig = go.Figure()
+        for (jid, p), cor in zip(P.iterrows(), CORES_CMP):
+            h = H[H.jogador_id == jid]
+            if len(h):
+                fig.add_trace(go.Scatter(x=h.data, y=h.valor_eur, mode="lines", name=p.nome,
+                                         line=dict(color=cor, width=2.5, shape="hv"),
+                                         hovertemplate="%{x|%m/%Y}: € %{y:,.0f}<extra>" + E.esc(p.nome) + "</extra>"))
+        fig.update_layout(height=420, yaxis=dict(tickprefix="€ ", tickformat="~s", rangemode="tozero"),
+                          legend=dict(orientation="h", y=-0.12), hovermode="x unified")
+        st.plotly_chart(fig, config=CFG, width="stretch")
+
+    st.markdown("## Lado a lado")
+    pe = {"right": "Direito", "left": "Esquerdo", "both": "Ambos"}
+    linhas = {
+        "Idade": lambda p: f"{p.idade:.0f}", "Posição": lambda p: p.posicao_pt, "Clube": lambda p: p.clube,
+        "Liga": lambda p: p.nome_liga, "Nacionalidade": lambda p: p.nacionalidade,
+        "Altura": lambda p: f"{p.altura_cm / 100:.2f} m".replace(".", ",") if pd.notna(p.altura_cm) else "–",
+        "Pé": lambda p: pe.get(p.pe, "–"),
+        "Jogos na liga": lambda p: f"{p.jogos:.0f}" if pd.notna(p.jogos) else "0",
+        "Minutos": lambda p: f"{p.minutos:,.0f}".replace(",", ".") if pd.notna(p.minutos) else "0",
+        "Gols": lambda p: f"{p.gols:.0f}" if pd.notna(p.gols) else "0",
+        "Assistências": lambda p: f"{p.assistencias:.0f}" if pd.notna(p.assistencias) else "0",
+        "Valor de mercado": lambda p: eur(p.valor_mercado_eur), "Valor do modelo": lambda p: eur(p.valor_previsto_eur),
+        "Faixa do modelo": lambda p: f"{eur(p.previsto_p10_eur)} a {eur(p.previsto_p90_eur)}",
+        "Variação em 1 ano": lambda p: f"{p.var_365d_pct:+.0f}%" if pd.notna(p.var_365d_pct) else "–",
+        "Contrato até": lambda p: pd.to_datetime(p.contrato_ate).strftime("%m/%Y") if pd.notna(p.contrato_ate) else "–",
+    }
+    tab = pd.DataFrame({"": list(linhas), **{p.nome: [str(f(p)) for f in linhas.values()] for _, p in P.iterrows()}})
+    st.dataframe(tab, width="stretch", hide_index=True, height=38 + 35 * len(linhas),
+                 column_config={"": st.column_config.TextColumn(width="medium")})
 
 
 # ------------------------------------------------------------------ Contratos
@@ -862,7 +1105,10 @@ PG_VAR = st.Page(pagina_variacao, title="Variação de valor", url_path="variaca
 PG_SOBRE = st.Page(pagina_sobre, title="Como funciona", url_path="modelo")
 PG_FAV = st.Page(pagina_favoritos, title="Favoritos", url_path="favoritos")
 PG_CONTR = st.Page(pagina_contratos, title="Contratos", url_path="contratos")
+PG_CLUBE = st.Page(pagina_clube, title="Clube", url_path="clube")
+PG_CMP = st.Page(pagina_comparar, title="Comparar", url_path="comparar")
 PG_BT = st.Page(pagina_backtest, title="O radar funciona?", url_path="backtest")
 carregar_favoritos()
 gravar_pendente()
-st.navigation([PG_RADAR, PG_JOGADOR, PG_CONTR, PG_FAV, PG_TRANSF, PG_VAR, PG_BT, PG_SOBRE], position="top").run()
+st.navigation({"Scouting": [PG_RADAR, PG_JOGADOR, PG_CMP, PG_CLUBE, PG_CONTR, PG_FAV],
+               "Mercado": [PG_TRANSF, PG_VAR], "Sobre": [PG_BT, PG_SOBRE]}, position="top").run()
