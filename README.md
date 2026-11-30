@@ -12,6 +12,9 @@ App de **valor de mercado** e **monitoramento de mercado** para contratações, 
 | **Análise do jogador** | Por que o modelo acha que ele vale isso? Como o valor evoluiu? Quem é parecido e mais barato? |
 | **Transferências** | Quem foi para onde, em definitivo ou por empréstimo, e quem pagou caro ou barato? |
 | **Variação de valor** | Quem mais valorizou e desvalorizou em 30, 90, 180 dias e em 1 ano? |
+| **Contratos** | Quem fica livre nos próximos 6, 12 ou 18 meses, e quanto vale pelo modelo? |
+| **Favoritos** | Sua lista de jogadores, por posição, salva no navegador |
+| **O radar funciona?** | Teste no passado: os jogadores apontados como baratos valorizaram mais? |
 | **Sobre o modelo** | Como o modelo funciona, qual o erro e o que mais pesa no valor |
 
 ## Como funciona
@@ -33,6 +36,15 @@ STREAMLIT CLOUD ◄───┘  app.py lê os dados publicados
 - **Validação:** `GroupKFold` por **clube**. Cada jogador é previsto por um modelo que não viu nenhum colega de clube dele, por isso a diferença entre o valor previsto e o de mercado é uma informação fora da amostra.
 - **Incerteza:** modelos de quantil (p10 e p90). A oportunidade só é considerada **robusta** quando até o p10 supera o valor de mercado.
 - **Explicação:** contribuições SHAP nativas do LightGBM (`pred_contrib`).
+
+### Teste no passado (backtest)
+
+O modelo foi recriado em julho de 2022, 2023, 2024 e 2025, só com o que se sabia em cada data, em 14 ligas europeias (31.661 casos). Nos 12 meses seguintes:
+
+- Os **20% mais baratos** segundo o modelo valorizaram, em média, **20% acima do esperado para a idade**. Os 20% mais caros ficaram em **−2%**.
+- As **oportunidades robustas** valorizaram **19% a mais** que os demais jogadores, comparando mesma idade, liga e ano. A vantagem aparece em todas as faixas de idade e nos quatro anos testados.
+
+`python backtest.py` refaz o teste (gera `data/processed/backtest.json`).
 
 ### Tipos de transferência
 
@@ -57,6 +69,7 @@ streamlit run app.py
 ├── coletor.py               # coleta semanal (Transfermarkt)
 ├── pipeline.py              # histórico + coletas → data/processed
 ├── modelo.py                # modelo, previsões, SHAP, similares, percentis
+├── backtest.py              # teste no passado (2022-2025)
 ├── atualizar.ps1            # rotina semanal (coleta → modelo → git push)
 ├── ligas.csv                # as 31 ligas monitoradas
 └── data/processed/          # o que o app lê

@@ -59,11 +59,13 @@ def carregar():
     T["estimado"] = T.tipo_estimado.astype(str).str.lower().eq("true")
     S = pd.read_csv(D / "similares.csv")
     PF = pd.read_csv(D / "perfis.csv")
+    BT = json.loads((D / "backtest.json").read_text(encoding="utf-8")) if (D / "backtest.json").exists() else None
+    BTJ = pd.read_csv(D / "backtest_jogadores.csv") if (D / "backtest_jogadores.csv").exists() else None
     M = json.loads((D / "metricas_modelo.json").read_text(encoding="utf-8"))
-    return J, H, T, S, M, PF
+    return J, H, T, S, M, PF, BT, BTJ
 
 
-J, H, T, S, M, PF = carregar()
+J, H, T, S, M, PF, BT, BTJ = carregar()
 FEATS = ["idade", "pct_minutos", "gols_p90", "assist_p90", "titular_pct", "forca_clube", "altura_cm"]
 
 
@@ -581,6 +583,170 @@ def pagina_variacao():
         abrir_jogador(df.loc[show.index[ev.selection.rows[0]], "jogador_id"])
 
 
+# ------------------------------------------------------------------ Contratos
+def pagina_contratos():
+    st.markdown(E.hero("Contratos terminando",
+                       "Jogadores que ficam livres em breve. Nos últimos seis meses de contrato, a maioria das ligas "
+                       "já permite assinar um pré-contrato com outro clube, sem pagar transferência.", META),
+                unsafe_allow_html=True)
+    janela = st.segmented_control("Contrato termina em", ["6 meses", "12 meses", "18 meses"], default="12 meses")
+    meses = {"6 meses": 6, "12 meses": 12, "18 meses": 18}[janela or "12 meses"]
+    base = J[J.contrato_meses.between(0, meses) & J.valor_previsto_eur.notna()]
+    with st.expander("Filtros", expanded=False):
+        df = filtros(base, "contr", valor_min=0.0)
+        c1, c2 = st.columns(2)
+        min_min = c1.slider("Minutos mínimos na liga", 0, 3000, 450, step=50, key="contr_min")
+        so_acima = c2.toggle("Só quando o modelo vê valor acima do mercado", False, key="contr_acima")
+    df = df[df.minutos >= min_min]
+    if so_acima:
+        df = df[df.gap_pct > 0]
+    df = df.sort_values("valor_previsto_eur", ascending=False)
+    fim = (DATA_COLETA + pd.DateOffset(months=meses))
+    st.markdown(E.faixa([
+        (f"{len(df):,}".replace(",", "."), f"jogadores livres até {MESES[fim.month - 1]}/{fim.year}", ""),
+        (eur(df.valor_mercado_eur.sum()), "em valor de mercado", ""),
+        (eur(df.valor_previsto_eur.sum()), "pelo modelo", "pos" if df.valor_previsto_eur.sum() > df.valor_mercado_eur.sum() else ""),
+        (f"{(df.gap_pct > 0).mean() * 100:.0f}%" if len(df) else "–", "com modelo acima do mercado", ""),
+    ]), unsafe_allow_html=True)
+    if df.empty:
+        st.info("Nenhum jogador com esses filtros. Aumente o prazo ou reduza os minutos mínimos.")
+        return
+    st.markdown("## Quem fica livre, por posição")
+    st.markdown('<div class="nota">Cada ponto é um jogador, posicionado pelo valor estimado pelo modelo. Ciano: o '
+                'modelo vê valor acima do mercado; laranja, abaixo. Clique para abrir o jogador.</div>',
+                unsafe_allow_html=True)
+    top = df[df.grupo_pos.notna()].head(600)
+    ordem = [g for g in ORDEM_POS if g in set(top.grupo_pos)]
+    ypos = top.grupo_pos.map({g: i for i, g in enumerate(ordem)})
+    jit = ((top.jogador_id * 2654435761) % 1000 / 1000 - 0.5) * 0.62  # espalhamento fixo por jogador
+    fig = go.Figure(go.Scatter(
+        x=top.valor_previsto_eur, y=ypos + jit, mode="markers",
+        marker=dict(size=9, color=np.where(top.gap_pct >= 0, E.ABAIXO, E.ACIMA), opacity=.85,
+                    line=dict(color=E.BG, width=1)),
+        customdata=np.c_[top.jogador_id, top.nome, top.clube.fillna(""), top.posicao_pt, top.idade.round(0),
+                         pd.to_datetime(top.contrato_ate).dt.strftime("%m/%Y"), top.gap_pct],
+        hovertemplate="<b>%{customdata[1]}</b>, %{customdata[3]}, %{customdata[4]} anos<br>%{customdata[2]}"
+                      "<br>Contrato até %{customdata[5]}<br>Modelo € %{x:,.0f} (%{customdata[6]:+.0f}% sobre o mercado)"
+                      "<extra></extra>"))
+    fig.update_layout(height=90 + 62 * len(ordem), xaxis=E.eixo_log(title="Valor do modelo"),
+                      yaxis=dict(tickvals=list(range(len(ordem))), ticktext=ordem, autorange="reversed",
+                                 tickfont=dict(color=E.TEXT), showgrid=False, zeroline=False), hovermode="closest")
+    ev = st.plotly_chart(fig, config=CFG, on_select="rerun", selection_mode="points", key="contr_pts", width="stretch")
+    pts = (ev.selection or {}).get("points", []) if ev else []
+    if pts and pts[0].get("customdata"):
+        abrir_jogador(pts[0]["customdata"][0])
+
+    st.markdown("## Lista")
+    favs = set(st.session_state.get("favs", []))
+    show = pd.DataFrame({
+        "★": np.where(df.jogador_id.isin(favs), "★", ""), "Jogador": df.nome, "Idade": df.idade.round(0).astype("Int64"),
+        "Posição": df.posicao_pt, "Clube": df.clube, "Liga": df.nome_liga,
+        "Contrato até": pd.to_datetime(df.contrato_ate).dt.strftime("%m/%Y"),
+        "Meses": df.contrato_meses.round(0).astype("Int64"), "Minutos": df.minutos.astype("Int64"),
+        "Mercado": df.valor_mercado_eur / 1e6, "Modelo": df.valor_previsto_eur / 1e6, "Diferença": df.gap_pct})
+    ev = st.dataframe(show, hide_index=True, width="stretch", height=460, on_select="rerun", selection_mode="single-row",
+                      column_config={"Mercado": st.column_config.NumberColumn(format="€ %.1f mi"),
+                                     "Modelo": st.column_config.NumberColumn(format="€ %.1f mi"),
+                                     "Diferença": st.column_config.NumberColumn(format="%+.0f%%"),
+                                     "★": st.column_config.TextColumn(width=30)})
+    if ev.selection.rows:
+        abrir_jogador(df.iloc[ev.selection.rows[0]].jogador_id)
+    st.markdown('<div class="nota">Contrato conforme o Transfermarkt; renovações recentes podem levar alguns dias para '
+                'aparecer. Jogadores emprestados mostram o contrato com o clube atual. As regras de pré-contrato variam '
+                'por país.</div>', unsafe_allow_html=True)
+
+
+# ------------------------------------------------------------------ Backtest
+def pagina_backtest():
+    st.markdown(E.hero("O radar funciona?",
+                       "Recriamos o modelo em quatro momentos do passado, só com o que se sabia em cada data, e "
+                       "medimos o que aconteceu com o valor dos jogadores nos 12 meses seguintes.", META),
+                unsafe_allow_html=True)
+    if not BT:
+        st.info("O teste no passado ainda não foi gerado.")
+        return
+    tot, q = BT["total"], BT["quintis_total"]
+    st.markdown(E.faixa([
+        (f"{BT['n_jogadores']:,}".replace(",", "."), f"casos testados em {BT['n_ligas']} ligas europeias, 2022 a 2025", ""),
+        (f"{q['5']['media_acima_idade_pct']:+.0f}%", "variação acima do esperado para a idade, nos 20% mais baratos", "pos"),
+        (f"{q['1']['media_acima_idade_pct']:+.0f}%", "nos 20% mais caros segundo o modelo", "neg"),
+        (f"{BT['efeito_robusta_controlado_pct']:+.0f}%", "vantagem das oportunidades robustas, comparando mesma idade, liga e ano", "pos"),
+    ]), unsafe_allow_html=True)
+
+    a, b = st.columns(2, gap="large")
+    with a:
+        st.markdown("## Quanto mais barato, mais valorizou")
+        rotq = {"1": "20% mais caros", "2": "2º", "3": "3º", "4": "4º", "5": "20% mais baratos"}
+        ks = ["1", "2", "3", "4", "5"]
+        vals = [q[k]["media_acima_idade_pct"] for k in ks]
+        fig = go.Figure(go.Bar(x=[rotq[k] for k in ks], y=vals,
+                               marker=dict(color=[E.ABAIXO if v >= 0 else E.ACIMA for v in vals], cornerradius=4),
+                               text=[f"{v:+.0f}%" for v in vals], textposition="outside", cliponaxis=False,
+                               textfont=dict(color=E.TEXT),
+                               hovertemplate="%{x}: %{y:+.1f}% acima do esperado para a idade<extra></extra>"))
+        fig.update_layout(height=320, yaxis=dict(ticksuffix="%", zeroline=True, zerolinecolor=E.MUTED,
+                                                 range=[min(vals) - 6, max(vals) + 8]),
+                          xaxis=dict(title="Grupos pela diferença modelo x mercado na data do teste"))
+        st.plotly_chart(fig, config=CFG, width="stretch")
+        st.markdown('<div class="nota">Variação média do valor em 12 meses, descontada a variação típica dos '
+                    'jogadores da mesma faixa de idade.</div>', unsafe_allow_html=True)
+    with b:
+        st.markdown("## Em todas as idades")
+        pi = BT["por_idade"]
+        fx = list(pi.keys())
+        fig = go.Figure()
+        fig.add_trace(go.Bar(name="Oportunidades robustas", x=fx, y=[pi[f]["pct_val_robustas"] for f in fx],
+                             marker=dict(color=E.ABAIXO, cornerradius=4), text=[f"{pi[f]['pct_val_robustas']:.0f}%" for f in fx],
+                             textposition="outside", cliponaxis=False, textfont=dict(color=E.TEXT)))
+        fig.add_trace(go.Bar(name="Demais jogadores", x=fx, y=[pi[f]["pct_val_demais"] for f in fx],
+                             marker=dict(color=E.T_OUT, cornerradius=4), text=[f"{pi[f]['pct_val_demais']:.0f}%" for f in fx],
+                             textposition="outside", cliponaxis=False, textfont=dict(color=E.MUTED)))
+        fig.update_layout(height=320, barmode="group", bargap=.3, bargroupgap=.08,
+                          yaxis=dict(ticksuffix="%", title="Valorizaram em 12 meses", range=[0, 75]),
+                          xaxis=dict(title="Idade na data do teste"), legend=dict(orientation="h", y=1.12))
+        st.plotly_chart(fig, config=CFG, width="stretch")
+        st.markdown('<div class="nota">Parte dos jogadores cujo valor subiu em 12 meses. Jovens valorizam mais em '
+                    'geral; a vantagem das oportunidades aparece dentro de cada faixa.</div>', unsafe_allow_html=True)
+
+    st.markdown("## Ano a ano")
+    co = BT["coortes"]
+    anos = list(co.keys())
+    fig = go.Figure()
+    fig.add_trace(go.Bar(name="Oportunidades robustas", x=[a_[:4] for a_ in anos],
+                         y=[co[k]["pct_robustas_valorizaram"] for k in anos], marker=dict(color=E.ABAIXO, cornerradius=4),
+                         text=[f"{co[k]['pct_robustas_valorizaram']:.0f}%" for k in anos], textposition="outside",
+                         cliponaxis=False, textfont=dict(color=E.TEXT)))
+    fig.add_trace(go.Bar(name="Demais jogadores", x=[a_[:4] for a_ in anos],
+                         y=[co[k]["pct_demais_valorizaram"] for k in anos], marker=dict(color=E.T_OUT, cornerradius=4),
+                         text=[f"{co[k]['pct_demais_valorizaram']:.0f}%" for k in anos], textposition="outside",
+                         cliponaxis=False, textfont=dict(color=E.MUTED)))
+    fig.update_layout(height=260, barmode="group", bargap=.35, bargroupgap=.08,
+                      yaxis=dict(ticksuffix="%", title="Valorizaram em 12 meses", range=[0, 50]),
+                      xaxis=dict(title="Temporada do teste (julho)", type="category"), legend=dict(orientation="h", y=1.15))
+    st.plotly_chart(fig, config=CFG, width="stretch")
+
+    st.markdown("## Alguns que o modelo apontou antes de valorizar")
+    if BTJ is not None:
+        ex = BTJ.head(15)
+        st.dataframe(pd.DataFrame({
+            "Data do teste": ex.t0.str[:4], "Jogador": ex.name, "Idade": ex.idade.round(0).astype("Int64"),
+            "Clube na época": ex.clube, "Valor na época": ex.valor0.map(eur), "Modelo na época": ex.previsto.map(eur),
+            "Valor 12 meses depois": ex.valor12.map(eur)}), hide_index=True, width="stretch")
+        st.markdown(f'<div class="nota">Exemplos escolhidos entre os maiores acertos. A maioria das apostas não '
+                    f'explode assim: das oportunidades robustas, {tot["robustas"]["pct_valorizaram"]:.0f}% valorizaram em 12 '
+                    f'meses, contra {tot["demais"]["pct_valorizaram"]:.0f}% dos demais.</div>', unsafe_allow_html=True)
+    st.markdown("## Como o teste foi feito")
+    st.markdown("""
+- **Quatro datas:** julho de 2022, 2023, 2024 e 2025. Em cada uma, o modelo foi treinado de novo só com os dados
+  disponíveis naquele dia (valor de mercado, perfil e os 12 meses anteriores de minutos, gols e assistências).
+- **Fora da amostra:** como no app, cada jogador é estimado por um modelo que não viu ninguém do clube dele.
+- **Resultado medido depois:** o valor registrado entre 10 e 14 meses após a data do teste.
+- **Escopo:** as 14 ligas europeias com estatísticas jogo a jogo na base histórica. Contrato e convocações ficaram
+  de fora, porque a base só tem o valor atual dessas informações.
+- **Limite:** jogadores sem valor 12 meses depois (aposentados, ou que foram para ligas fora da base) não entram.
+""")
+
+
 # ------------------------------------------------------------------ Favoritos
 def pagina_favoritos():
     favs = st.session_state.get("favs")
@@ -688,6 +854,8 @@ PG_TRANSF = st.Page(pagina_transferencias, title="Transferências", url_path="tr
 PG_VAR = st.Page(pagina_variacao, title="Variação de valor", url_path="variacao")
 PG_SOBRE = st.Page(pagina_sobre, title="Como funciona", url_path="modelo")
 PG_FAV = st.Page(pagina_favoritos, title="Favoritos", url_path="favoritos")
+PG_CONTR = st.Page(pagina_contratos, title="Contratos", url_path="contratos")
+PG_BT = st.Page(pagina_backtest, title="O radar funciona?", url_path="backtest")
 carregar_favoritos()
 gravar_pendente()
-st.navigation([PG_RADAR, PG_JOGADOR, PG_FAV, PG_TRANSF, PG_VAR, PG_SOBRE], position="top").run()
+st.navigation([PG_RADAR, PG_JOGADOR, PG_CONTR, PG_FAV, PG_TRANSF, PG_VAR, PG_BT, PG_SOBRE], position="top").run()
