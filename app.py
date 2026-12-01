@@ -400,8 +400,8 @@ def relatorio_olheiro(p):
                 if pd.isna(v):
                     continue
                 comp = " + ".join(ROT_COMP.get(c, rot.get(c, c)) for c in defs[n])
-                dica = (f"{n}: percentil {p.get(f'atp_{n}', 0):.0f} entre {str(p.grupo_pos).lower()}s das 31 ligas, "
-                        f"antes do ajuste. Calculado com: {comp}")
+                dica = (f"{n}: percentil {p.get(f'atp_{n}', 0):.0f} entre {str(p.grupo_pos).lower()}s titulares das 5 grandes "
+                        f"ligas, no nível da Premier League. Calculado com: {comp}")
                 op = "1" if n in rel else ".5"
                 linhas.append(f'<div title="{E.esc(dica)}" style="display:flex;align-items:center;gap:12px;'
                               f'padding:7px 2px;border-bottom:1px solid {E.LINE};opacity:{op};cursor:help">'
@@ -412,12 +412,19 @@ def relatorio_olheiro(p):
                               f'<div style="width:28px;text-align:right;font-weight:720;font-size:1.1rem;'
                               f'color:{cor_atributo(v)}">{v:.0f}</div></div>')
             st.markdown("".join(linhas), unsafe_allow_html=True)
-            fl = p.get("fator_liga")
-            liga_txt = (f"Na {E.esc(p.nome_liga)}, a nota vale {fl:.0%} da que teria na liga mais forte. "
-                        if pd.notna(fl) else "")
+            nl = p.get("nota_liga")
+            if pd.notna(nl):
+                liga_txt = (f"Nesta liga ({E.esc(p.nome_liga)}), a nota FotMob de um mesmo jogador costuma ser "
+                            f"{nl:.2f} ponto maior que na Premier League; os atributos descontam essa diferença, "
+                            "medida com jogadores que trocaram de liga. ".replace(".", ",", 1)
+                            if p.liga != "GB1" else "")
+            else:
+                fl = p.get("fator_liga")
+                liga_txt = (f"Na {E.esc(p.nome_liga)}, a nota vale {fl:.0%} da que teria na liga mais forte. "
+                            if pd.notna(fl) else "")
             st.markdown(f'<div class="nota" style="margin-top:8px">Atributos de 1 a 20 calculados só com estatísticas '
-                        f'reais (Opta via FotMob e Transfermarkt), comparando com {str(p.grupo_pos).lower()}s das 31 '
-                        f'ligas. {liga_txt}Com poucos minutos, a nota é puxada para a média. Passe o mouse sobre um '
+                        f'reais (Opta via FotMob e Transfermarkt). 10 é o {str(p.grupo_pos).lower()} titular mediano das 5 grandes '
+                        f'ligas da Europa, no nível da Premier League. {liga_txt}Com poucos minutos, a nota é puxada para o típico da liga. Passe o mouse sobre um '
                         'atributo para ver como é calculado. Os esmaecidos pesam menos para a posição.</div>',
                         unsafe_allow_html=True)
         elif rec:
@@ -1160,6 +1167,32 @@ def pagina_backtest():
                     'do que a prever a valorização, que depende também de lesões, transferências e sorte.</div>',
                     unsafe_allow_html=True)
 
+    pr = BT.get("precos_reais")
+    if pr:
+        st.markdown("## E contra preços pagos de verdade?")
+        st.markdown('<div class="nota" style="margin-bottom:10px">O alvo do modelo é o valor do Transfermarkt, que é uma '
+                    f'estimativa. Aqui o teste é contra {pr["n_vendas"]:,} vendas definitivas com valor pago nos 12 meses '.replace(",", ".") +
+                    'seguintes a cada data de teste (sem empréstimos).</div>', unsafe_allow_html=True)
+        c1, c2 = st.columns(2, gap="large")
+        with c1:
+            st.markdown(E.faixa([
+                (f"{pr['erro_mediano_transfermarkt_pct']:.0f}%", "erro do Transfermarkt", ""),
+                (f"{pr['erro_mediano_modelo_pct']:.0f}%", "erro do modelo", "neg"),
+            ]), unsafe_allow_html=True)
+            st.markdown('<div class="nota">Diferença mediana entre o preço pago e cada estimativa na data do teste. '
+                        'Para prever quanto um clube vai pagar, o valor do site é melhor que o do modelo: ele já '
+                        'incorpora informações que o modelo não tem (contrato, lesões, interesse de outros clubes).'
+                        '</div>', unsafe_allow_html=True)
+        with c2:
+            st.markdown(E.faixa([
+                (f"{pr['robustas']['pct_vendidas_acima_tm']:.0f}%", "das robustas vendidas acima do site", "pos"),
+                (f"{pr['demais']['pct_vendidas_acima_tm']:.0f}%", "dos demais", ""),
+            ]), unsafe_allow_html=True)
+            st.markdown(f'<div class="nota">Mas o sinal do radar aparece no preço: os jogadores apontados como baratos '
+                        f'foram vendidos pela mediana de {pr["robustas"]["razao_mediana"]:.2f}× o valor do site, contra '.replace(".", ",") +
+                        f'{pr["demais"]["razao_mediana"]:.2f}× dos demais ({pr["robustas"]["n"]} vendas de oportunidades '.replace(".", ",") +
+                        'robustas).</div>', unsafe_allow_html=True)
+
     st.markdown("## Como o teste foi feito")
     st.markdown("""
 - **Quatro datas:** julho de 2022, 2023, 2024 e 2025. Em cada uma, o modelo foi treinado de novo só com os dados
@@ -1170,6 +1203,57 @@ def pagina_backtest():
   de fora, porque a base só tem o valor atual dessas informações.
 - **Limite:** jogadores sem valor 12 meses depois (aposentados, ou que foram para ligas fora da base) não entram.
 """)
+
+
+# ------------------------------------------------------------------ Achados
+def pagina_achados():
+    st.markdown(E.hero("Achados",
+                       "O que os dados dizem sobre o mercado: oportunidades de hoje, o que funcionou no passado e o "
+                       "nível de cada liga. Os números se atualizam toda semana.", META), unsafe_allow_html=True)
+    arq = D / "achados.json"
+    if not arq.exists():
+        st.info("Os achados aparecem depois da próxima atualização dos dados.")
+        return
+    achados = json.loads(arq.read_text(encoding="utf-8"))
+    for grupo in dict.fromkeys(a["grupo"] for a in achados):
+        st.markdown(f"## {grupo}")
+        itens = [a for a in achados if a["grupo"] == grupo]
+        for a in itens:
+            c1, c2 = st.columns([1, 2.2], gap="large", vertical_alignment="center")
+            c1.markdown(f'<div style="font-size:2.6rem;font-weight:760;font-stretch:118%;color:{E.ABAIXO};'
+                        f'line-height:1">{E.esc(a["numero"])}</div><div style="color:{E.MUTED};font-size:.9rem;'
+                        f'margin-top:6px">{E.esc(a["rotulo"])}</div>', unsafe_allow_html=True)
+            c2.markdown(f'<div style="font-size:1.15rem;font-weight:680;color:{E.TEXT};margin-bottom:6px">'
+                        f'{E.esc(a["titulo"])}</div><div style="color:{E.MUTED};line-height:1.55">{E.esc(a["texto"])}'
+                        '</div>', unsafe_allow_html=True)
+            g = a.get("grafico")
+            if g and a["id"] == "ligas_baratas":
+                x, y = g["x"][:15][::-1], g["y"][:15][::-1]
+                fig = go.Figure(go.Bar(x=y, y=x, orientation="h", marker=dict(color=E.ABAIXO, cornerradius=4),
+                                       text=[f"{v:.0f}%" for v in y], textposition="outside", cliponaxis=False,
+                                       textfont=dict(color=E.TEXT), hovertemplate="%{y}: %{x:.1f}%<extra></extra>"))
+                fig.update_layout(height=60 + 26 * len(x), xaxis=dict(visible=False),
+                                  yaxis=dict(tickfont=dict(color=E.TEXT)), margin=dict(l=0, r=40, t=6, b=0))
+                with st.expander("Ver as 15 ligas com mais oportunidades robustas"):
+                    st.plotly_chart(fig, config=CFG, width="stretch")
+            if g and a["id"] == "nivel":
+                cores = [E.ABAIXO if n >= 80 else E.FAINT for n in g["n"]]
+                fig = go.Figure(go.Bar(
+                    x=g["y"], y=g["x"], orientation="h", marker=dict(color=cores, cornerradius=4),
+                    customdata=g["n"], text=[f"+{v:.2f}".replace(".", ",") for v in g["y"]], textposition="outside",
+                    cliponaxis=False, textfont=dict(color=E.TEXT),
+                    hovertemplate="%{y}: nota %{x:+.2f} vs Premier League<br>%{customdata} jogadores em comum"
+                                  "<extra></extra>"))
+                fig.update_layout(height=70 + 22 * len(g["x"]), xaxis=dict(visible=False),
+                                  yaxis=dict(tickfont=dict(color=E.TEXT, size=11)), margin=dict(l=0, r=50, t=6, b=0))
+                with st.expander("Ver o nível de todas as ligas"):
+                    st.plotly_chart(fig, config=CFG, width="stretch")
+                    st.markdown('<div class="nota">Quanto maior a barra, mais a nota de um mesmo jogador sobe nessa liga '
+                                'em relação à Premier League (ou seja, mais fácil é a liga). Em cinza, ligas com menos '
+                                'de 80 jogadores em comum com as outras: o número se apoia mais na força dos clubes.'
+                                '</div>', unsafe_allow_html=True)
+            st.markdown(f'<div style="border-bottom:1px solid {E.LINE};margin:14px 0 18px"></div>',
+                        unsafe_allow_html=True)
 
 
 # ------------------------------------------------------------------ Favoritos
@@ -1270,9 +1354,11 @@ def pagina_sobre():
 A ideia vem do Football Manager, mas sem notas inventadas: tudo sai de dados reais.
 
 - **Atributos de 1 a 20.** Cada atributo combina estatísticas Opta (via FotMob) e Transfermarkt, como Finalização
-  (xG, finalizações e gols por 90) ou Desarme (desarmes e interceptações por 90). O jogador é comparado com todos
-  da mesma posição nas 31 ligas. A nota é ajustada pela força da liga (de 75% na mais fraca a 100% na mais forte)
-  e puxada para a média quando há menos de 1.350 minutos. Só aparece a partir de 450 minutos.
+  (xG, finalizações e gols por 90) ou Desarme (desarmes e interceptações por 90). A escala é absoluta, como no
+  jogo: 10 é o titular mediano da posição nas 5 grandes ligas da Europa, no nível da Premier League. O nível de cada
+  liga foi medido com milhares de jogadores que trocaram de liga desde 2021/22: se a Criação de quem sai da
+  Eredivisie para a Premier League cai, em média, um certo tanto, esse é o desconto aplicado à Eredivisie (por
+  atributo). Com poucos minutos, a nota é puxada para o típico da liga; ela só aparece a partir de 450 minutos.
 - **Pontos fortes e fracos.** Fortes são os atributos com nota 14 ou mais; fracos, os de nota 7 ou menos entre os
   que importam para a posição (um centroavante não é criticado por desarmar pouco).
 - **Recomendação.** *Contratar* quando até o cenário pessimista do modelo supera o mercado, com até 29 anos e
@@ -1306,6 +1392,7 @@ PG_CONTR = st.Page(pagina_contratos, title="Contratos", url_path="contratos")
 PG_CLUBE = st.Page(pagina_clube, title="Clube", url_path="clube")
 PG_CMP = st.Page(pagina_comparar, title="Comparar", url_path="comparar")
 PG_BT = st.Page(pagina_backtest, title="O radar funciona?", url_path="backtest")
+PG_ACH = st.Page(pagina_achados, title="Achados", url_path="achados")
 carregar_favoritos()
 gravar_pendente()
 DIAS_SEM_COLETA = (pd.Timestamp.now().normalize() - DATA_COLETA.normalize()).days
@@ -1317,4 +1404,4 @@ if DIAS_SEM_COLETA > 10:
         f'há {DIAS_SEM_COLETA} dias. Valores e estatísticas podem ter mudado desde então.</div>',
         unsafe_allow_html=True)
 st.navigation({"Scouting": [PG_RADAR, PG_JOGADOR, PG_CMP, PG_CLUBE, PG_CONTR, PG_FAV],
-               "Mercado": [PG_TRANSF, PG_VAR], "Sobre": [PG_BT, PG_SOBRE]}, position="top").run()
+               "Mercado": [PG_TRANSF, PG_VAR], "Sobre": [PG_ACH, PG_BT, PG_SOBRE]}, position="top").run()

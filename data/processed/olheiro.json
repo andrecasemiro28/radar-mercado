@@ -113,5 +113,9 @@
   "pct_acima": 23.6,
   "n_historico": 292104,
   "periodo": "2013-2022"
+ },
+ "ajuste_liga": {
+  "n_jogadores_trocaram": 3228,
+  "referencia": "GB1"
  }
 }

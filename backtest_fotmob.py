@@ -8,8 +8,11 @@ MESMOS jogadores:
   - com FotMob: as mesmas + as 21 estatísticas avançadas usadas no app.
 A pergunta é se as estatísticas avançadas deixam o radar mais certeiro no futuro.
 
+Também testa o modelo contra PREÇOS REAIS: para quem foi vendido com valor pago nos 12 meses
+seguintes, compara o valor pago com o valor do Transfermarkt e com o valor do modelo na data do teste.
+
 Entrada: data/fotmob_historico.csv (python coletor_fotmob.py --historico)
-Saída:   chave "comparacao_fotmob" em data/processed/backtest.json
+Saída:   chaves "comparacao_fotmob", "precos_reais" e "segmentos" em data/processed/backtest.json
 """
 import json
 
@@ -124,8 +127,80 @@ def metricas(B):
     }
 
 
+def vendas_com_valor(t0):
+    """Transferências definitivas com valor pago entre t0 e t0 + 12 meses (sem empréstimos)."""
+    T = pd.read_csv(bt.RAW / "transfers.csv.gz", parse_dates=["transfer_date"])
+    t = pd.Timestamp(t0)
+    T = T.sort_values("transfer_date")
+    # empréstimo com taxa: o jogador volta ao clube de origem em até 13 meses
+    volta = T.merge(T[["player_id", "transfer_date", "to_club_id"]].rename(
+        columns={"transfer_date": "d2", "to_club_id": "volta_para"}), on="player_id")
+    volta = volta[(volta.d2 > volta.transfer_date) & (volta.d2 <= volta.transfer_date + pd.Timedelta(days=400))
+                  & (volta.volta_para == volta.from_club_id)]
+    emprest = set(zip(volta.player_id, volta.transfer_date))
+    v = T[(T.transfer_date > t) & (T.transfer_date <= t + pd.Timedelta(days=365)) & (T.transfer_fee > 0)]
+    v = v[[(a, b) not in emprest for a, b in zip(v.player_id, v.transfer_date)]]
+    return v.groupby("player_id").head(1).set_index("player_id")[["transfer_date", "transfer_fee", "to_club_name"]]
+
+
+def precos_reais(sem, com):
+    """O valor do modelo acerta preços pagos de verdade? E o sinal dele antecipa vendas acima do Transfermarkt?"""
+    linhas = []
+    for (t0, gs), (_, gc) in zip(sem.groupby("t0"), com.groupby("t0")):
+        v = vendas_com_valor(t0)
+        x = gc.join(v, how="inner")
+        x["prev_sem"] = gs.previsto.reindex(x.index)
+        linhas.append(x)
+    X = pd.concat(linhas)
+    X = X[X.valor0 >= 2e5]
+    lf = np.log(X.transfer_fee)
+    err = lambda p: float((np.exp((lf - np.log(p)).abs().median()) - 1) * 100)
+    X["razao"] = X.transfer_fee / X.valor0
+    X["quintil"] = pd.qcut(X.gap_pct, 5, labels=False) + 1
+    mistura = np.exp((np.log(X.valor0) + np.log(X.previsto)) / 2)
+    res = {
+        "n_vendas": int(len(X)),
+        "erro_mediano_transfermarkt_pct": round(err(X.valor0), 1),
+        "erro_mediano_modelo_pct": round(err(X.previsto), 1),
+        "erro_mediano_modelo_sem_fotmob_pct": round(err(X.prev_sem), 1),
+        "erro_mediano_media_tm_modelo_pct": round(err(mistura), 1),
+        "spearman_gap_razao": round(float(X.gap_pct.corr(np.log(X.razao), method="spearman")), 3),
+        "razao_mediana_por_quintil": {int(q): round(float(g.razao.median()), 2) for q, g in X.groupby("quintil")},
+        "pct_acima_tm_por_quintil": {int(q): round(float((g.razao > 1).mean() * 100), 1) for q, g in X.groupby("quintil")},
+        "robustas": {"n": int(X.robusta.sum()), "razao_mediana": round(float(X[X.robusta].razao.median()), 2),
+                     "pct_vendidas_acima_tm": round(float((X[X.robusta].razao > 1).mean() * 100), 1)},
+        "demais": {"n": int((~X.robusta).sum()), "razao_mediana": round(float(X[~X.robusta].razao.median()), 2),
+                   "pct_vendidas_acima_tm": round(float((X[~X.robusta].razao > 1).mean() * 100), 1)},
+    }
+    ex = X[X.robusta].sort_values("razao", ascending=False).head(15)
+    ex = ex.assign(t0=ex.t0, nome=ex.name)[["t0", "nome", "idade", "posicao", "valor0", "previsto", "transfer_fee",
+                                             "to_club_name", "transfer_date"]]
+    ex.round(1).to_csv(bt.OUT / "backtest_vendas.csv", index=False)
+    return res
+
+
+def segmentos(B):
+    """Onde o sinal do radar funcionou melhor: por posição, idade e liga."""
+    _, B = bt.resumir(B)
+    out = {}
+    for nome, col in (("posicao", "grupo_posicao"), ("idade", "faixa_idade"), ("liga", "liga")):
+        d = {}
+        for k, g in B.groupby(col, observed=True):
+            r, o = g[g.robusta], g[~g.robusta]
+            if len(r) < 40 or str(k) in ("Outro", "?"):
+                continue
+            d[str(k)] = {"n_robustas": int(len(r)),
+                         "pct_val_robustas": round(float((r.valor12 > r.valor0).mean() * 100), 1),
+                         "pct_val_demais": round(float((o.valor12 > o.valor0).mean() * 100), 1),
+                         "cresc_mediano_robustas": round(float((np.exp(r.cresc.median()) - 1) * 100), 1),
+                         "cresc_mediano_demais": round(float((np.exp(o.cresc.median()) - 1) * 100), 1)}
+        out[nome] = d
+    return out
+
+
 def main():
-    F = pd.read_csv(bt.RAIZ / "data" / "fotmob_historico.csv")
+    F = pd.read_csv(bt.RAIZ / "data" / "fotmob_historico.csv", low_memory=False)
+    F = F[F.liga.isin(LIGAS)]
     V, P, A, C = bt.carregar()
     sem, com = [], []
     for t0 in bt.COORTES:
@@ -134,11 +209,14 @@ def main():
         print(f"   {len(D)} jogadores, {D.fm_nota.notna().mean() * 100:.0f}% com dados do FotMob")
         sem.append(prever(D, bt.NUM))
         com.append(prever(D, bt.NUM + FM))
-    res = {"sem_fotmob": metricas(pd.concat(sem)), "com_fotmob": metricas(pd.concat(com)),
-           "ligas": LIGAS, "coortes": bt.COORTES}
+    sem, com = pd.concat(sem), pd.concat(com)
+    res = {"sem_fotmob": metricas(sem), "com_fotmob": metricas(com), "ligas": LIGAS, "coortes": bt.COORTES}
     arq = bt.OUT / "backtest.json"
     tudo = json.loads(arq.read_text(encoding="utf-8"))
     tudo["comparacao_fotmob"] = res
+    tudo["precos_reais"] = precos_reais(sem, com)
+    tudo["segmentos"] = segmentos(com)
+    print(json.dumps({k: tudo[k] for k in ("precos_reais", "segmentos")}, ensure_ascii=False, indent=1))
     arq.write_text(json.dumps(tudo, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({k: {m: v for m, v in res[k].items() if m != "por_coorte"} for k in ("sem_fotmob", "com_fotmob")},
                      ensure_ascii=False, indent=2))

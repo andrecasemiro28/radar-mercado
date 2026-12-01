@@ -24,6 +24,7 @@ Inspirado na parte de mercado do Football Manager (olheiros, atributos, lista de
 | **Variação de valor** | Quem mais valorizou e desvalorizou em 30, 90, 180 dias e em 1 ano? |
 | **Contratos** | Quem fica livre nos próximos 6, 12 ou 18 meses, e quanto vale pelo modelo? |
 | **Favoritos** | Sua lista de jogadores, por posição, salva no navegador |
+| **Achados** | O que os dados dizem: mercados e posições mais baratos hoje, onde o radar funcionou melhor no passado e o nível de cada liga |
 | **O radar funciona?** | Teste no passado: os jogadores apontados como baratos valorizaram mais? |
 | **Sobre o modelo** | Como o modelo funciona, qual o erro e o que mais pesa no valor |
 
@@ -36,7 +37,9 @@ SEU PC (1x por semana · Agendador de Tarefas)
   ligacao.py  → liga os jogadores das duas fontes (99-100% dos que jogaram 450+ min)
   pipeline.py → junta com a base histórica (até jul/2026) e classifica as transferências
   modelo.py   → LightGBM + validação agrupada por clube + quantis + SHAP
+  ajuste_liga.py → nível de cada liga, medido com jogadores que trocaram de liga
   atributos.py → atributos 1-20, relatório de olheiro e potencial (histórico 2013-2022)
+  achados.py  → conclusões com os números da semana
   git push    → data/processed/
                     │
 STREAMLIT CLOUD ◄───┘  app.py lê os dados publicados
@@ -95,7 +98,7 @@ streamlit run app.py
 
 ## Limitações
 
-- O alvo é o valor do Transfermarkt, que é uma estimativa e não o preço de uma venda. O modelo aponta divergências entre os números e o mercado; lesões, potencial e vídeo continuam sendo trabalho do scout.
+- O alvo é o valor do Transfermarkt, que é uma estimativa e não o preço de uma venda. Testado contra 3.191 vendas reais, o valor do site acerta mais o preço pago (erro mediano de 67%) do que o do modelo (95%). O radar serve como sinal: quem ele aponta como barato foi vendido acima do valor do site em 49% dos casos, contra 40% dos demais. Lesões, potencial e vídeo continuam sendo trabalho do scout.
 - As estatísticas cobrem só a liga nacional (sem copas e torneios continentais).
 - A coleta é feita para fins de estudo e não comerciais, com pausas entre as requisições.
 

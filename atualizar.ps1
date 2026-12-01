@@ -12,7 +12,9 @@ python -u coletor_fotmob.py *>> $log
 python -u pipeline.py  *>> $log
 python -u modelo.py    *>> $log
 if ($LASTEXITCODE -ne 0) { "!! modelo falhou, nada foi publicado" | Out-File $log -Append; exit 1 }
+python -u ajuste_liga.py *>> $log
 python -u atributos.py *>> $log
+python -u achados.py *>> $log
 
 git pull --rebase *>> $log
 git add data/processed *>> $log

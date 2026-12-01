@@ -1,11 +1,14 @@
 """Atributos de 1 a 20, relatório de olheiro e potencial — tudo a partir de dados reais.
 
 Atributos: cada um combina estatísticas Opta (via FotMob) e Transfermarkt. O jogador é comparado
-com todos os da mesma posição nas 31 ligas (percentil), com dois ajustes:
-  1. força da liga: o percentil é multiplicado por um fator entre 0,75 (liga mais fraca) e 1,0
-     (mais forte), na escala log da mediana de valor dos clubes;
-  2. amostra: com poucos minutos o percentil é puxado para a média (peso pleno a partir de 1.350 min).
-Escala: 1 + 19 × percentil ajustado (mediana de uma liga forte ≈ 10, top 5% ≈ 19-20).
+com os da mesma posição nas 5 grandes ligas europeias (percentil), com dois ajustes:
+  1. nível da liga, medido em ajuste_liga.py com jogadores que trocaram de liga: para cada atributo,
+     quanto o percentil (em logit) de um mesmo jogador sobe naquela liga em relação à Premier League.
+     Esse efeito é descontado, levando todos ao nível da Premier League. Sem o arquivo, usa a regra
+     antiga: percentil × fator entre 0,75 (liga mais fraca) e 1,0 (mais forte);
+  2. amostra: com poucos minutos o percentil é puxado para a média (peso pleno a partir de 1.350 min ou
+     de 60% dos minutos possíveis na liga até agora, o que vier primeiro).
+Escala: 1 + 19 × percentil (10 ≈ titular mediano da posição nas 5 grandes ligas, 19-20 ≈ top 5%).
 
 Potencial: jogadores do histórico (transfermarkt-datasets, 2013-2022) com mesma posição, idade
 (±1 ano) e valor parecido (±25%) na mesma época. Olhamos o maior valor que cada um atingiu nos 4
@@ -81,8 +84,56 @@ def fator_liga(A):
     return (0.75 + 0.25 * k).rename("fator_liga")
 
 
+# estatísticas do Transfermarkt usam o efeito da estatística equivalente do FotMob
+EQUIV_AJUSTE = {"gols_p90": "fm_xg_p90", "assist_p90": "fm_xa_p90"}
+
+
+def carregar_ajuste():
+    arq = D / "ajuste_liga.json"
+    return json.loads(arq.read_text(encoding="utf-8")) if arq.exists() else None
+
+
+def ajustar_liga(A, cols, AJ):
+    """Converte cada estatística para o nível da liga de referência (Premier League)."""
+    A = A.copy()
+    for c in cols:
+        e = AJ["estatisticas"].get(EQUIV_AJUSTE.get(c, c))
+        if not e or c not in A:
+            continue
+        b = A.liga.map(e["efeito"]).fillna(0.0)
+        if e["aditiva"]:
+            A[c] = A[c] - b
+        else:
+            # log(x + c) - b, de volta à escala original; para gols/assistências usamos só a proporção
+            cc = e["c"] if c not in EQUIV_AJUSTE else 0.0
+            A[c] = ((A[c] + cc) * np.exp(-b) - cc).clip(lower=0)
+    return A
+
+
+TOP5 = ["GB1", "ES1", "IT1", "L1", "FR1"]
+
+
+def logit(p):
+    return np.log(p / (1 - p))
+
+
+def expit(x):
+    return 1 / (1 + np.exp(-x))
+
+
+def cdf(ref, x):
+    """Percentil de cada valor de x dentro da distribuição de referência (NaN continua NaN)."""
+    r = np.sort(ref.dropna().to_numpy(float))
+    if not len(r):
+        return pd.Series(np.nan, index=x.index)
+    v = x.to_numpy(float)
+    p = (np.searchsorted(r, v, "left") + np.searchsorted(r, v, "right")) / 2 / len(r)
+    return pd.Series(np.where(np.isnan(v), np.nan, p), index=x.index)
+
+
 def atributos(A):
     A = A.copy()
+    AJ = carregar_ajuste()
     cols = sorted({c for d in (ATRIB_LINHA, ATRIB_GOL) for a in d.values() for c in a})
     # Na lista do FotMob, quem não aparece numa estatística de contagem tem zero
     # (só vale se a liga tiver essa estatística; ex.: KR1, TS1, RO1, SER1 não têm xG).
@@ -93,24 +144,45 @@ def atributos(A):
         ok = A.liga.map(tem[c]).fillna(False).astype(bool) & (A.fm_minutos >= MIN_MINUTOS)
         A.loc[ok & A[c].isna(), c] = 0
     A = A.merge(fator_liga(A), left_on="liga", right_index=True, how="left")
+    if AJ:
+        A["fator_liga"] = 1.0  # o nível da liga entra pelo efeito estimado em cada atributo (abaixo)
     elig = (A.fm_minutos >= MIN_MINUTOS) & A.grupo.notna()
-    peso_amostra = (A.fm_minutos / MIN_PLENO).clip(upper=1)
+    # peso pleno a partir de 1.350 min, ou de 60% dos minutos possíveis na liga até agora
+    # (ligas europeias estão no meio da temporada; Brasil e MLS, no fim)
+    pleno = np.minimum(MIN_PLENO, 0.6 * A.groupby("liga").fm_minutos.transform("max"))
+    peso_amostra = (A.fm_minutos / pleno).clip(upper=1)
     saida = A[["jogador_id"]].copy()
     detalhe = {}
     for grupo, g in A[elig].groupby("grupo"):
         defs = ATRIB_GOL if grupo == "Goleiro" else ATRIB_LINHA
-        pct_col = {c: g[c].rank(pct=True) for c in {c for d in defs.values() for c in d} if c in g}
+        # referência: jogadores da posição nas 5 grandes ligas (com o ajuste, todos já estão no nível
+        # da Premier League; sem ele, a referência são as 31 ligas, como antes)
+        # só titulares (peso pleno de minutos): 10 = titular mediano da posição nas 5 grandes ligas
+        ref = (g.liga.isin(TOP5) & (peso_amostra[g.index] >= 1)) if AJ else pd.Series(True, index=g.index)
+        pct_col = {c: cdf(g.loc[ref, c], g[c]) for c in {c for d in defs.values() for c in d} if c in g}
+        efeitos = (AJ or {}).get("atributos", {})
         for nome, comp in defs.items():
             num = sum(pct_col[c].fillna(0) * w for c, w in comp.items() if c in pct_col)
             den = sum(pct_col[c].notna() * w for c, w in comp.items() if c in pct_col)
             bruto = (num / den.replace(0, np.nan))
-            comp_pct = bruto.rank(pct=True)  # volta a ser uniforme dentro da posição
-            ajust = (0.5 + (comp_pct - 0.5) * peso_amostra[g.index]) * g.fator_liga
+            comp_pct = cdf(bruto[ref], bruto)
+            ef = efeitos.get(("gol:" if grupo == "Goleiro" else "") + nome)
+            if ef:
+                # leva ao nível da Premier League: tira o efeito da liga em escala logit. Efeitos negativos
+                # (a liga "esconderia" o jogador) vêm de mudança de papel no time e são zerados.
+                b = g.liga.map(ef).fillna(0.0).clip(lower=0)
+                z = logit(comp_pct.clip(0.01, 0.99)) - b
+                comp_pct = cdf(z[ref], z)  # 10 = titular mediano das 5 grandes, já no nível da Premier League
+            # com poucos minutos, puxa para o típico da liga do jogador (não para o da referência)
+            tipico = comp_pct.groupby(g.liga).transform("median")
+            ajust = (tipico + (comp_pct - tipico) * peso_amostra[g.index]) * g.fator_liga
             nota = (1 + 19 * ajust).round().clip(1, 20)
             saida.loc[g.index, f"at_{nome}"] = nota
             saida.loc[g.index, f"atp_{nome}"] = (comp_pct * 100).round()
         detalhe[grupo] = list(defs)
     saida["fator_liga"] = A.fator_liga
+    if AJ and "fm_nota" in AJ["estatisticas"]:
+        saida["nota_liga"] = A.liga.map(AJ["estatisticas"]["fm_nota"]["efeito"])
     return saida, detalhe
 
 
@@ -248,8 +320,11 @@ def main():
                         "valor_previsto_eur", "previsto_p10_eur", "previsto_p90_eur", "gap_pct"])
     R = R.merge(P, on="jogador_id", how="left")
     R.to_csv(D / "olheiro.csv", index=False)
+    AJ = carregar_ajuste()
     meta = {"atributos": {"linha": ATRIB_LINHA, "goleiro": ATRIB_GOL}, "relevantes": RELEVANTES,
-            "validacao_potencial": val}
+            "validacao_potencial": val,
+            "ajuste_liga": ({"n_jogadores_trocaram": AJ["n_jogadores_trocaram"], "referencia": AJ["referencia"]}
+                            if AJ else None)}
     (D / "olheiro.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
