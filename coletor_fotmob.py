@@ -4,13 +4,21 @@ Para cada liga: página da liga (lista de estatísticas da temporada atual) e, p
 estatística escolhida, a lista completa de jogadores.
 
 Uso:
-    python coletor_fotmob.py            # todas as ligas
-    python coletor_fotmob.py BRA1 GB1   # só as ligas informadas
+    python coletor_fotmob.py              # todas as ligas, temporada atual
+    python coletor_fotmob.py BRA1 GB1     # só as ligas informadas
+    python coletor_fotmob.py --historico  # temporadas 2021/22 a 2024/25 das ligas do backtest
 
 Saída: data/coletas/AAAA-MM-DD/fotmob.csv (formato longo: uma linha por jogador e estatística)
+       data/fotmob_historico.csv (modo --historico; retoma de onde parou)
+
+Desde dez/2026 a API /api/data/leagues pede autenticação. As temporadas (e o id de cada uma)
+vêm da página pública de estatísticas da liga, e as listas de jogadores dos arquivos públicos
+em data.fotmob.com/stats/{liga}/season/{temporada}/{estatistica}.json.
 """
 import datetime as dt
+import json
 import random
+import re
 import sys
 import time
 from pathlib import Path
@@ -54,13 +62,15 @@ STATS = {
 }
 
 
-def get_json(url, tentativas=3):
+def get_json(url, tentativas=3, pausa=None):
     for i in range(tentativas):
-        time.sleep(random.uniform(*PAUSA))
+        time.sleep(random.uniform(*(pausa or PAUSA)))
         try:
             r = SESSION.get(url, timeout=30)
             if r.status_code == 200:
                 return r.json()
+            if r.status_code in (403, 404):  # estatística que a liga não tem
+                return None
             print(f"  ! {r.status_code} em {url}")
         except (requests.RequestException, ValueError) as e:
             print(f"  ! {e} em {url}")
@@ -68,22 +78,51 @@ def get_json(url, tentativas=3):
     return None
 
 
-def coletar_liga(codigo, fotmob_id):
-    print(f"\n== {codigo} (FotMob {fotmob_id})")
-    liga = get_json(f"https://www.fotmob.com/api/data/leagues?id={int(fotmob_id)}")
-    if not liga:
+def _procura(o, chave):
+    if isinstance(o, dict):
+        if chave in o:
+            return o[chave]
+        o = list(o.values())
+    if isinstance(o, list):
+        for v in o:
+            x = _procura(v, chave)
+            if x is not None:
+                return x
+    return None
+
+
+def temporadas(fotmob_id):
+    """[(nome da temporada, id do torneio)] da mais recente para a mais antiga, lidas da página pública."""
+    for i in range(3):
+        time.sleep(random.uniform(*PAUSA))
+        try:
+            r = SESSION.get(f"https://www.fotmob.com/leagues/{int(fotmob_id)}/stats", timeout=30)
+            m = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', r.text, re.S)
+            if r.status_code == 200 and m:
+                links = _procura(json.loads(m.group(1)), "seasonStatLinks") or []
+                return [(l["Name"], l["TournamentId"]) for l in links]
+            print(f"  ! {r.status_code} na página da liga {fotmob_id}")
+        except (requests.RequestException, ValueError) as e:
+            print(f"  ! {e}")
+        time.sleep(8 * (i + 1))
+    return []
+
+
+def coletar_liga(codigo, fotmob_id, temporada=None, pausa=None):
+    """Coleta uma temporada (a atual, se `temporada` for None) de uma liga."""
+    print(f"\n== {codigo} (FotMob {fotmob_id}) {temporada or ''}")
+    ts = temporadas(fotmob_id)
+    if not ts:
         return []
-    temporada = liga.get("details", {}).get("selectedSeason")
-    links = {x.get("name"): x.get("fetchAllUrl") for x in liga.get("stats", {}).get("players", [])}
-    faltando = [k for k in STATS if k not in links]
-    if faltando:
-        print(f"  sem no FotMob: {', '.join(faltando)}")
+    alvo = [t for t in ts if t[0] == temporada] if temporada else ts[:1]
+    if not alvo:
+        print(f"  temporada {temporada} não existe no FotMob")
+        return []
+    temporada, tid = alvo[0]
     linhas = []
     for chave, nome in STATS.items():
-        url = links.get(chave)
-        if not url:
-            continue
-        d = get_json(url)
+        url = f"https://data.fotmob.com/stats/{int(fotmob_id)}/season/{tid}/{chave}.json"
+        d = get_json(url, pausa=pausa)
         if not d or not d.get("TopLists"):
             continue
         for x in d["TopLists"][0].get("StatList", []):
@@ -98,7 +137,30 @@ def coletar_liga(codigo, fotmob_id):
     return linhas
 
 
+LIGAS_BACKTEST = ["GB1", "ES1", "IT1", "L1", "FR1", "PO1", "NL1", "TR1", "BE1", "RU1", "SC1", "GR1", "DK1"]
+TEMPORADAS_BACKTEST = ["2021/2022", "2022/2023", "2023/2024", "2024/2025"]
+
+
+def historico():
+    ligas = pd.read_csv(RAIZ / "ligas.csv").set_index("codigo")
+    arq = RAIZ / "data" / "fotmob_historico.csv"
+    feitos = set()
+    if arq.exists():
+        h = pd.read_csv(arq, usecols=["liga", "temporada"]).drop_duplicates()
+        feitos = set(zip(h.liga, h.temporada))
+    tarefas = [(l, t) for l in LIGAS_BACKTEST for t in TEMPORADAS_BACKTEST if (l, t) not in feitos]
+    print(f"{len(tarefas)} liga-temporadas a coletar ({len(feitos)} já feitas)")
+    for k, (liga, temp) in enumerate(tarefas, 1):
+        linhas = coletar_liga(liga, ligas.loc[liga, "fotmob_id"], temp, pausa=(0.6, 1.4))
+        if linhas:
+            pd.DataFrame(linhas).to_csv(arq, mode="a", header=not arq.exists(), index=False)
+        print(f"  [{k}/{len(tarefas)}] {liga} {temp} salvo")
+    print(f"\nConcluído. Salvo em {arq}")
+
+
 def main():
+    if "--historico" in sys.argv:
+        return historico()
     ligas = pd.read_csv(RAIZ / "ligas.csv")
     if len(sys.argv) > 1:
         ligas = ligas[ligas.codigo.isin(sys.argv[1:])]

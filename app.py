@@ -1136,6 +1136,30 @@ def pagina_backtest():
         st.markdown(f'<div class="nota">Exemplos escolhidos entre os maiores acertos. A maioria das apostas não '
                     f'explode assim: das oportunidades robustas, {tot["robustas"]["pct_valorizaram"]:.0f}% valorizaram em 12 '
                     f'meses, contra {tot["demais"]["pct_valorizaram"]:.0f}% dos demais.</div>', unsafe_allow_html=True)
+    cf = BT.get("comparacao_fotmob")
+    if cf:
+        sem, com = cf["sem_fotmob"], cf["com_fotmob"]
+        st.markdown("## As estatísticas avançadas ajudam?")
+        st.markdown('<div class="nota" style="margin-bottom:10px">Mesmo teste nas 13 ligas europeias com dados do '
+                    'FotMob, com dois modelos treinados sobre os mesmos jogadores: um só com as variáveis do teste '
+                    'acima e outro com as 21 estatísticas avançadas da temporada anterior (xG, xA, ações defensivas, '
+                    'passes, dribles...).</div>', unsafe_allow_html=True)
+        linhas = [("Erro mediano no valor da época (450+ min)", "erro_mediano_pct_450min", "{:.0f}%", -1),
+                  ("Correlação entre o sinal do modelo e a valorização", "spearman_gap_cresc", "{:.2f}", 1),
+                  ("Distância entre o 5º e o 1º quinto (acima do esperado p/ idade)", "distancia_q5_q1", "{:.1f} pontos", 1),
+                  ("Oportunidades robustas que valorizaram", "robustas_pct_valorizaram", "{:.0f}%", 1),
+                  ("Vantagem das robustas (mesma idade, liga e ano)", "efeito_robusta_controlado_pct", "{:+.0f}%", 1)]
+        st.dataframe(pd.DataFrame([{"Medida": n, "Sem FotMob": f.format(sem[k]).replace(".", ","),
+                                    "Com FotMob": f.format(com[k]).replace(".", ","),
+                                    "Melhorou?": "sim" if (com[k] - sem[k]) * d > 0 else "não"}
+                                   for n, k, f, d in linhas]), hide_index=True, width="stretch")
+        melhores = sum((cf["com_fotmob"]["por_coorte"][t]["spearman"] > cf["sem_fotmob"]["por_coorte"][t]["spearman"])
+                       for t in cf["com_fotmob"]["por_coorte"])
+        st.markdown(f'<div class="nota">O ganho é moderado, mas aparece em todas as medidas e em {melhores} de '
+                    f'{len(cf["coortes"])} anos testados. As estatísticas avançadas ajudam mais a estimar o valor atual '
+                    'do que a prever a valorização, que depende também de lesões, transferências e sorte.</div>',
+                    unsafe_allow_html=True)
+
     st.markdown("## Como o teste foi feito")
     st.markdown("""
 - **Quatro datas:** julho de 2022, 2023, 2024 e 2025. Em cada uma, o modelo foi treinado de novo só com os dados
