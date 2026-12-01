@@ -1156,5 +1156,13 @@ PG_CMP = st.Page(pagina_comparar, title="Comparar", url_path="comparar")
 PG_BT = st.Page(pagina_backtest, title="O radar funciona?", url_path="backtest")
 carregar_favoritos()
 gravar_pendente()
+DIAS_SEM_COLETA = (pd.Timestamp.now().normalize() - DATA_COLETA.normalize()).days
+if DIAS_SEM_COLETA > 10:
+    st.markdown(
+        f'<div style="margin:0 0 14px;padding:10px 16px;border:1px solid #E76624;border-left-width:4px;'
+        f'border-radius:6px;background:rgba(231,102,36,.08);color:#E6EDEF;font-size:.92rem">'
+        f'<b style="color:#E76624">Dados desatualizados.</b> A última coleta foi em {DATA_TXT}, '
+        f'há {DIAS_SEM_COLETA} dias. Valores e estatísticas podem ter mudado desde então.</div>',
+        unsafe_allow_html=True)
 st.navigation({"Scouting": [PG_RADAR, PG_JOGADOR, PG_CMP, PG_CLUBE, PG_CONTR, PG_FAV],
                "Mercado": [PG_TRANSF, PG_VAR], "Sobre": [PG_BT, PG_SOBRE]}, position="top").run()
