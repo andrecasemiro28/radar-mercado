@@ -50,6 +50,8 @@ def carregar(versao):
     PC = pd.read_csv(D / "percentis.csv")
     J = (A.merge(P, on="jogador_id", how="left").merge(V, on="jogador_id", how="left")
           .merge(PC, on="jogador_id", how="left"))
+    if (D / "olheiro.csv").exists():
+        J = J.merge(pd.read_csv(D / "olheiro.csv"), on="jogador_id", how="left")
     J["posicao_pt"] = J.posicao.map(POS_PT).fillna(J.posicao)
     J["grupo_pos"] = J.posicao.map(GRUPO_POS)
     J["rotulo"] = J.nome + "  (" + J.clube.fillna("") + ")"
@@ -65,10 +67,11 @@ def carregar(versao):
     BT = json.loads((D / "backtest.json").read_text(encoding="utf-8")) if (D / "backtest.json").exists() else None
     BTJ = pd.read_csv(D / "backtest_jogadores.csv") if (D / "backtest_jogadores.csv").exists() else None
     M = json.loads((D / "metricas_modelo.json").read_text(encoding="utf-8"))
-    return J, H, T, S, M, PF, BT, BTJ
+    OL = json.loads((D / "olheiro.json").read_text(encoding="utf-8")) if (D / "olheiro.json").exists() else None
+    return J, H, T, S, M, PF, BT, BTJ, OL
 
 
-J, H, T, S, M, PF, BT, BTJ = carregar(max(f.stat().st_mtime for f in D.glob("*")))
+J, H, T, S, M, PF, BT, BTJ, OL = carregar(max(f.stat().st_mtime for f in D.glob("*")))
 FEATS = [c for c in PF.columns if c not in ("jogador_id", "grupo_posicao")]
 
 
@@ -260,6 +263,8 @@ def pagina_radar():
         "Mercado": df.valor_mercado_eur / 1e6, "Modelo": df.valor_previsto_eur / 1e6,
         "Diferença": df.gap_pct, "Contrato até": pd.to_datetime(df.contrato_ate).dt.strftime("%m/%Y"),
     })
+    if "recomendacao" in df:
+        show.insert(1, "Olheiro", df.recomendacao.fillna("").values)
     if alvo is not None:
         show.insert(1, "Semelhança", df.semelhanca.values)
     favs = set(st.session_state.get("favs", []))
@@ -316,6 +321,108 @@ def regua(p):
                                        ticks="outside"),
                       yaxis=dict(visible=False, range=[-1, 1]))
     return fig
+
+
+# ------------------------------------------------------------------ relatório de olheiro
+COR_REC = {"Contratar": E.ABAIXO, "Observar": "#D28E05", "Preço justo": E.MUTED, "Caro": E.ACIMA,
+           "Inconclusivo": E.FAINT}
+ROT_COMP = {"gols_p90": "gols por 90 (Transfermarkt)", "assist_p90": "assistências por 90 (Transfermarkt)"}
+
+
+def cor_atributo(v):
+    return E.ABAIXO if v >= 15 else (E.TEXT if v >= 11 else (E.MUTED if v >= 6 else E.ACIMA))
+
+
+def chips(txt, cor):
+    itens = [t for t in str(txt).split(" | ") if t and t != "nan"]
+    if not itens:
+        return f'<span style="color:{E.FAINT}">nenhum destaque</span>'
+    return " ".join(f'<span style="display:inline-block;padding:3px 10px;margin:2px 4px 2px 0;border-radius:99px;'
+                    f'border:1px solid {cor};color:{cor};font-size:.85rem">{E.esc(t)}</span>' for t in itens)
+
+
+def bloco_potencial(p):
+    vp = OL.get("validacao_potencial", {})
+    n = f"{int(p.pot_n):,}".replace(",", ".")
+    k = f"color:{E.FAINT};font-size:.78rem"
+    v = "font-size:1.25rem;font-weight:650"
+    return (f'<div style="margin-top:18px;border-top:1px solid {E.LINE};padding-top:12px">'
+            f'<div style="color:{E.MUTED};font-size:.8rem">POTENCIAL: PICO DE VALOR NOS PRÓXIMOS 4 ANOS</div>'
+            f'<div style="display:flex;gap:26px;margin-top:6px;flex-wrap:wrap">'
+            f'<div><div style="{k}">Hoje</div><div style="{v}">{eur(p.valor_mercado_eur)}</div></div>'
+            f'<div><div style="{k}">Faixa provável</div><div style="{v};color:{E.ABAIXO}">'
+            f'{eur(p.pot_p25_eur)} a {eur(p.pot_p75_eur)}</div></div>'
+            f'<div><div style="{k}">Mediana</div><div style="{v}">{eur(p.pot_p50_eur)}</div></div></div>'
+            f'<div class="nota" style="margin-top:8px">Baseado em {n} jogadores do histórico (2013-2022) com a mesma '
+            f'posição e idade e valor parecidos na época. {p.pot_pct_dobrou:.0f}% deles chegaram a dobrar de valor. '
+            f'No teste fora da amostra, o pico real caiu dentro da faixa provável em '
+            f'{vp.get("pct_dentro_p25_p75", 0):.0f}% dos casos (o esperado é 50%).</div></div>')
+
+
+def relatorio_olheiro(p):
+    if OL is None:
+        return
+    goleiro = p.grupo_pos == "Goleiro"
+    defs = OL["atributos"]["goleiro" if goleiro else "linha"]
+    rel = OL["relevantes"].get(p.grupo_pos, [])
+    tem_at = any(pd.notna(p.get(f"at_{n}")) for n in defs)
+    rec = p.get("recomendacao")
+    rec = rec if isinstance(rec, str) and rec else None
+    tem_pot = pd.notna(p.get("pot_p50_eur"))
+    if not (tem_at or rec or tem_pot):
+        return
+    st.markdown("## Relatório do olheiro")
+    c1, c2 = st.columns([1, 1.15], gap="large")
+    with c1:
+        if rec:
+            cor = COR_REC.get(rec, E.MUTED)
+            st.markdown(f'<div style="border:1px solid {E.LINE};border-left:4px solid {cor};border-radius:8px;'
+                        f'padding:14px 18px;background:{E.SURFACE};margin-bottom:14px">'
+                        f'<div style="font-size:.75rem;letter-spacing:.08em;text-transform:uppercase;color:{E.FAINT}">'
+                        f'Recomendação</div><div style="font-size:1.7rem;font-weight:740;font-stretch:115%;'
+                        f'color:{cor};line-height:1.1;margin:2px 0 6px">{E.esc(rec)}</div>'
+                        f'<div style="color:{E.MUTED};font-size:.92rem">{E.esc(p.get("motivo", ""))}</div></div>',
+                        unsafe_allow_html=True)
+        if tem_at:
+            st.markdown(f'<div style="margin:2px 0 4px;color:{E.MUTED};font-size:.8rem">PONTOS FORTES</div>'
+                        f'{chips(p.get("pontos_fortes"), E.ABAIXO)}'
+                        f'<div style="margin:12px 0 4px;color:{E.MUTED};font-size:.8rem">PONTOS FRACOS</div>'
+                        f'{chips(p.get("pontos_fracos"), E.ACIMA)}', unsafe_allow_html=True)
+        if tem_pot:
+            st.markdown(bloco_potencial(p), unsafe_allow_html=True)
+    with c2:
+        if tem_at:
+            ordem = [n for n in defs if n in rel] + [n for n in defs if n not in rel]
+            rot = M.get("rotulos", {})
+            linhas = []
+            for n in ordem:
+                v = p.get(f"at_{n}")
+                if pd.isna(v):
+                    continue
+                comp = " + ".join(ROT_COMP.get(c, rot.get(c, c)) for c in defs[n])
+                dica = (f"{n}: percentil {p.get(f'atp_{n}', 0):.0f} entre {str(p.grupo_pos).lower()}s das 31 ligas, "
+                        f"antes do ajuste. Calculado com: {comp}")
+                op = "1" if n in rel else ".5"
+                linhas.append(f'<div title="{E.esc(dica)}" style="display:flex;align-items:center;gap:12px;'
+                              f'padding:7px 2px;border-bottom:1px solid {E.LINE};opacity:{op};cursor:help">'
+                              f'<div style="flex:1;color:{E.TEXT}">{E.esc(n)}</div>'
+                              f'<div style="width:120px;height:6px;background:{E.RAISED};border-radius:3px">'
+                              f'<div style="width:{v / 20 * 100:.0f}%;height:6px;background:{cor_atributo(v)};'
+                              f'border-radius:3px"></div></div>'
+                              f'<div style="width:28px;text-align:right;font-weight:720;font-size:1.1rem;'
+                              f'color:{cor_atributo(v)}">{v:.0f}</div></div>')
+            st.markdown("".join(linhas), unsafe_allow_html=True)
+            fl = p.get("fator_liga")
+            liga_txt = (f"Na {E.esc(p.nome_liga)}, a nota vale {fl:.0%} da que teria na liga mais forte. "
+                        if pd.notna(fl) else "")
+            st.markdown(f'<div class="nota" style="margin-top:8px">Atributos de 1 a 20 calculados só com estatísticas '
+                        f'reais (Opta via FotMob e Transfermarkt), comparando com {str(p.grupo_pos).lower()}s das 31 '
+                        f'ligas. {liga_txt}Com poucos minutos, a nota é puxada para a média. Passe o mouse sobre um '
+                        'atributo para ver como é calculado. Os esmaecidos pesam menos para a posição.</div>',
+                        unsafe_allow_html=True)
+        elif rec:
+            st.markdown('<div class="nota">Sem atributos: são precisos pelo menos 450 minutos com estatísticas do '
+                        'FotMob nesta temporada.</div>', unsafe_allow_html=True)
 
 
 def pagina_jogador():
@@ -380,6 +487,8 @@ def pagina_jogador():
             <div class="frase"><b>{frase[0]}</b><small>{frase[1]}</small></div></div></div>''',
                     unsafe_allow_html=True)
         st.plotly_chart(regua(p), config=CFG, width="stretch")
+
+    relatorio_olheiro(p)
 
     col1, col2 = st.columns([1.05, 1], gap="large")
     with col1:
@@ -1131,6 +1240,25 @@ def pagina_sobre():
         st.dataframe(pd.DataFrame([{"Região": k, "Jogadores": v["n"], "Erro mediano": v["erro_mediano_pct"]}
                                    for k, v in M["por_continente"].items()]), hide_index=True, width="stretch",
                      column_config={"Erro mediano": st.column_config.NumberColumn(format="%.0f%%")})
+    st.markdown("## Relatório do olheiro")
+    vp = (OL or {}).get("validacao_potencial", {})
+    st.markdown(f"""
+A ideia vem do Football Manager, mas sem notas inventadas: tudo sai de dados reais.
+
+- **Atributos de 1 a 20.** Cada atributo combina estatísticas Opta (via FotMob) e Transfermarkt, como Finalização
+  (xG, finalizações e gols por 90) ou Desarme (desarmes e interceptações por 90). O jogador é comparado com todos
+  da mesma posição nas 31 ligas. A nota é ajustada pela força da liga (de 75% na mais fraca a 100% na mais forte)
+  e puxada para a média quando há menos de 1.350 minutos. Só aparece a partir de 450 minutos.
+- **Pontos fortes e fracos.** Fortes são os atributos com nota 14 ou mais; fracos, os de nota 7 ou menos entre os
+  que importam para a posição (um centroavante não é criticado por desarmar pouco).
+- **Recomendação.** *Contratar* quando até o cenário pessimista do modelo supera o mercado, com até 29 anos e
+  900+ minutos. *Observar* quando há sinal positivo, mas com idade, minutagem ou incerteza contra. *Caro* quando
+  até o cenário otimista fica abaixo do mercado. *Inconclusivo* com menos de 450 minutos.
+- **Potencial.** Buscamos no histórico (2013-2022) jogadores com mesma posição e idade e valor parecidos na época,
+  e vemos o maior valor que atingiram nos 4 anos seguintes. Num teste fora da amostra, o pico real caiu dentro da
+  faixa provável em {vp.get("pct_dentro_p25_p75", 0):.0f}% dos casos, abaixo dela em {vp.get("pct_abaixo", 0):.0f}%
+  e acima em {vp.get("pct_acima", 0):.0f}% (o ideal é 50/25/25).
+""")
     st.markdown("## Limites")
     st.markdown("""
 - O alvo é o valor do Transfermarkt, que é uma estimativa e não o preço de uma venda. O modelo aponta onde os

@@ -9,7 +9,9 @@
 
 App de **valor de mercado** e **monitoramento de mercado** para contratações, cobrindo **31 ligas em 5 continentes** (Europa, América do Sul, América do Norte, Ásia e Oceania). Os dados se atualizam toda semana.
 
-**🔗 App:** _link do Streamlit_
+**🔗 App:** https://radar-mercado.streamlit.app
+
+Inspirado na parte de mercado do Football Manager (olheiros, atributos, lista de observação, contratos acabando), mas com tudo calculado a partir de dados reais.
 
 ## O que o app responde
 
@@ -17,6 +19,7 @@ App de **valor de mercado** e **monitoramento de mercado** para contratações, 
 |---|---|
 | **Radar de oportunidades** | Quais jogadores valem mais, pelos números, do que o mercado diz? |
 | **Análise do jogador** | Por que o modelo acha que ele vale isso? Como o valor evoluiu? Quem é parecido e mais barato? |
+| **Relatório do olheiro** | Atributos de 1 a 20 feitos com dados reais, pontos fortes e fracos, recomendação (contratar, observar, preço justo, caro) e potencial de valor nos próximos 4 anos |
 | **Transferências** | Quem foi para onde, em definitivo ou por empréstimo, e quem pagou caro ou barato? |
 | **Variação de valor** | Quem mais valorizou e desvalorizou em 30, 90, 180 dias e em 1 ano? |
 | **Contratos** | Quem fica livre nos próximos 6, 12 ou 18 meses, e quanto vale pelo modelo? |
@@ -33,6 +36,7 @@ SEU PC (1x por semana · Agendador de Tarefas)
   ligacao.py  → liga os jogadores das duas fontes (99-100% dos que jogaram 450+ min)
   pipeline.py → junta com a base histórica (até jul/2026) e classifica as transferências
   modelo.py   → LightGBM + validação agrupada por clube + quantis + SHAP
+  atributos.py → atributos 1-20, relatório de olheiro e potencial (histórico 2013-2022)
   git push    → data/processed/
                     │
 STREAMLIT CLOUD ◄───┘  app.py lê os dados publicados

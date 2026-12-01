@@ -1,0 +1,117 @@
+{
+ "atributos": {
+  "linha": {
+   "Finalização": {
+    "fm_xg_p90": 0.45,
+    "fm_finalizacoes_p90": 0.2,
+    "gols_p90": 0.35
+   },
+   "Criação": {
+    "fm_xa_p90": 0.35,
+    "fm_chances_p90": 0.25,
+    "fm_grandes_chances_p90": 0.2,
+    "assist_p90": 0.2
+   },
+   "Drible": {
+    "fm_dribles_p90": 0.7,
+    "fm_toques_area_p90": 0.3
+   },
+   "Passe": {
+    "fm_passes_p90": 0.4,
+    "fm_quebra_linha_p90": 0.35,
+    "fm_lancamentos_p90": 0.25
+   },
+   "Desarme": {
+    "fm_desarmes_p90": 0.55,
+    "fm_intercept_p90": 0.45
+   },
+   "Proteção da área": {
+    "fm_cortes_p90": 0.6,
+    "fm_bloqueios_p90": 0.4
+   },
+   "Pressão": {
+    "fm_recuperacoes_p90": 0.5,
+    "fm_roubadas_p90": 0.5
+   },
+   "Desempenho": {
+    "fm_nota": 1.0
+   }
+  },
+  "goleiro": {
+   "Defesas": {
+    "fm_pct_defesas": 0.6,
+    "fm_defesas_p90": 0.4
+   },
+   "Gols evitados": {
+    "fm_gols_evitados_p90": 1.0
+   },
+   "Jogo com os pés": {
+    "fm_passes_p90": 0.5,
+    "fm_lancamentos_p90": 0.5
+   },
+   "Desempenho": {
+    "fm_nota": 1.0
+   }
+  }
+ },
+ "relevantes": {
+  "Goleiro": [
+   "Defesas",
+   "Gols evitados",
+   "Jogo com os pés",
+   "Desempenho"
+  ],
+  "Zagueiro": [
+   "Desarme",
+   "Proteção da área",
+   "Passe",
+   "Pressão",
+   "Desempenho"
+  ],
+  "Lateral": [
+   "Desarme",
+   "Criação",
+   "Drible",
+   "Passe",
+   "Pressão",
+   "Desempenho"
+  ],
+  "Volante": [
+   "Desarme",
+   "Pressão",
+   "Passe",
+   "Proteção da área",
+   "Desempenho"
+  ],
+  "Meia": [
+   "Criação",
+   "Passe",
+   "Drible",
+   "Finalização",
+   "Pressão",
+   "Desempenho"
+  ],
+  "Ponta": [
+   "Finalização",
+   "Criação",
+   "Drible",
+   "Pressão",
+   "Desempenho"
+  ],
+  "Atacante": [
+   "Finalização",
+   "Criação",
+   "Drible",
+   "Pressão",
+   "Desempenho"
+  ]
+ },
+ "validacao_potencial": {
+  "n_teste": 5939,
+  "pct_dentro_p25_p75": 52.4,
+  "pct_abaixo": 24.0,
+  "pct_acima": 23.6,
+  "n_historico": 292104,
+  "periodo": "2013-2022"
+ }
+}
