@@ -161,6 +161,64 @@ def variacao(H, atual):
     return V
 
 
+# ------------------------------------------------------------ FotMob (estatísticas avançadas)
+# estatística do FotMob -> (coluna no projeto, já vem por 90?)
+FM_COLS = {
+    "nota": ("fm_nota", True), "xg": ("fm_xg_p90", False), "xa": ("fm_xa_p90", False),
+    "chances_criadas": ("fm_chances_p90", False), "grandes_chances_criadas": ("fm_grandes_chances_p90", False),
+    "dribles_p90": ("fm_dribles_p90", True), "toques_area_p90": ("fm_toques_area_p90", True),
+    "finalizacoes_p90": ("fm_finalizacoes_p90", True), "passes_certos_p90": ("fm_passes_p90", True),
+    "lancamentos_p90": ("fm_lancamentos_p90", True), "passes_quebra_linha_p90": ("fm_quebra_linha_p90", True),
+    "acoes_defensivas_p90": ("fm_acoes_def_p90", True), "desarmes_p90": ("fm_desarmes_p90", True),
+    "interceptacoes_p90": ("fm_intercept_p90", True), "cortes_p90": ("fm_cortes_p90", True),
+    "recuperacoes_p90": ("fm_recuperacoes_p90", True), "roubadas_terco_final_p90": ("fm_roubadas_p90", True),
+    "bloqueios_p90": ("fm_bloqueios_p90", True), "pct_defesas": ("fm_pct_defesas", True),
+    "defesas_p90": ("fm_defesas_p90", True), "gols_evitados": ("fm_gols_evitados_p90", False),
+}
+
+
+def fotmob(A, pasta):
+    """Acrescenta as estatísticas do FotMob a cada jogador do Transfermarkt."""
+    from ligacao import ligar_liga
+    arq = pasta / "fotmob.csv"
+    if not arq.exists():
+        print("sem fotmob.csv nesta coleta")
+        return A
+    F = pd.read_csv(arq)
+    mins = (F[F.estatistica == "minutos"][["liga", "fm_jogador_id", "nome", "fm_time_id", "minutos"]]
+            .drop_duplicates(["liga", "fm_jogador_id"]))
+    pares = []
+    for liga, fm in mins.groupby("liga"):
+        tm = A[A.liga == liga][["jogador_id", "nome", "clube_id", "minutos"]]
+        if tm.empty:
+            continue
+        M, _ = ligar_liga(tm, fm)
+        if len(M):
+            M["liga"] = liga
+            pares.append(M)
+            ok = tm[tm.minutos.fillna(0) >= 450]
+            print(f"  FotMob {liga}: {len(M)} ligados, {ok.jogador_id.isin(M.jogador_id).mean() * 100:.0f}% "
+                  f"dos jogadores com 450+ min")
+    if not pares:
+        return A
+    M = pd.concat(pares)
+    M.to_csv(OUT / "ligacao_fotmob.csv", index=False)
+    piv = F[F.estatistica.isin(FM_COLS)].drop_duplicates(["liga", "fm_jogador_id", "estatistica"])
+    largo = piv.pivot_table(index=["liga", "fm_jogador_id"], columns="estatistica", values="valor").reset_index()
+    largo = largo.merge(mins[["liga", "fm_jogador_id", "minutos"]].rename(columns={"minutos": "fm_minutos"}),
+                        on=["liga", "fm_jogador_id"], how="left")
+    for est, (col, p90) in FM_COLS.items():
+        if est not in largo:
+            largo[col] = np.nan
+            continue
+        v = largo[est]
+        largo[col] = v if p90 else v / (largo.fm_minutos / 90).where(largo.fm_minutos >= 270)
+    largo = largo[["liga", "fm_jogador_id", "fm_minutos"] + [c for c, _ in FM_COLS.values()]]
+    X = M[["liga", "fm_jogador_id", "jogador_id"]].merge(largo, on=["liga", "fm_jogador_id"], how="left")
+    X = X.drop(columns=["liga"]).drop_duplicates("jogador_id")
+    return A.merge(X, on="jogador_id", how="left")
+
+
 # ------------------------------------------------------------ foto atual
 def jogadores_atual():
     cs = coletas()
@@ -179,6 +237,7 @@ def jogadores_atual():
           .merge(L.rename(columns={"codigo": "liga"}), on="liga", how="left"))
     A["idade"] = ((pd.Timestamp(p.name) - pd.to_datetime(A.nascimento)).dt.days / 365.25).round(1)
     A["contrato_meses"] = ((pd.to_datetime(A.contrato_ate) - pd.Timestamp(p.name)).dt.days / 30.44).round(1)
+    A = fotmob(A, p)
     A.to_csv(OUT / "jogadores_atual.csv", index=False)
     return A
 

@@ -42,6 +42,12 @@ NUM = ["idade_ate_28", "anos_apos_28", "anos_restantes", "min_x_anos_rest", "ga_
        "altura_cm", "contrato_meses", "pct_minutos", "pct_jogos",
        "gols_p90", "assist_p90", "ga_p90", "titular_pct",
        "forca_clube", "forca_liga", "estrangeiro", "dupla_nacionalidade", "convocacoes"]
+# Estatísticas avançadas (FotMob / Opta). Faltam para quem jogou pouco: o LightGBM lida com vazios.
+FM = ["fm_nota", "fm_xg_p90", "fm_xa_p90", "fm_chances_p90", "fm_grandes_chances_p90", "fm_dribles_p90",
+      "fm_toques_area_p90", "fm_finalizacoes_p90", "fm_passes_p90", "fm_lancamentos_p90", "fm_quebra_linha_p90",
+      "fm_acoes_def_p90", "fm_desarmes_p90", "fm_intercept_p90", "fm_cortes_p90", "fm_recuperacoes_p90",
+      "fm_roubadas_p90", "fm_bloqueios_p90", "fm_pct_defesas", "fm_defesas_p90", "fm_gols_evitados_p90"]
+USAR_FM = True
 ROTULOS = {
     "idade": "Idade", "idade_ate_28": "Idade (até 28)", "anos_apos_28": "Anos acima dos 28",
     "anos_restantes": "Anos de carreira pela frente", "min_x_anos_rest": "Minutos x anos pela frente",
@@ -51,6 +57,15 @@ ROTULOS = {
     "gols": "Gols", "assistencias": "Assistências", "titular_pct": "% de jogos como titular",
     "forca_clube": "Força do clube", "forca_liga": "Força da liga", "estrangeiro": "Estrangeiro na liga",
     "dupla_nacionalidade": "Dupla nacionalidade", "convocacoes": "Jogos pela seleção",
+    "fm_nota": "Nota FotMob", "fm_xg_p90": "xG por 90", "fm_xa_p90": "xA por 90", "fm_chances_p90": "Chances criadas por 90",
+    "fm_grandes_chances_p90": "Grandes chances criadas por 90", "fm_dribles_p90": "Dribles por 90",
+    "fm_toques_area_p90": "Toques na área por 90", "fm_finalizacoes_p90": "Finalizações por 90",
+    "fm_passes_p90": "Passes certos por 90", "fm_lancamentos_p90": "Lançamentos certos por 90",
+    "fm_quebra_linha_p90": "Passes que quebram linhas por 90", "fm_acoes_def_p90": "Ações defensivas por 90",
+    "fm_desarmes_p90": "Desarmes por 90", "fm_intercept_p90": "Interceptações por 90", "fm_cortes_p90": "Cortes por 90",
+    "fm_recuperacoes_p90": "Recuperações por 90", "fm_roubadas_p90": "Bolas roubadas no terço final por 90",
+    "fm_bloqueios_p90": "Bloqueios por 90", "fm_pct_defesas": "% de defesas", "fm_defesas_p90": "Defesas por 90",
+    "fm_gols_evitados_p90": "Gols evitados por 90",
     "posicao": "Posição", "grupo_posicao": "Grupo de posição", "liga": "Liga",
     "continente": "Continente", "pe": "Pé dominante",
 }
@@ -106,8 +121,8 @@ def forca_defasada():
 MONOTONO = {"anos_apos_28": -1, "anos_restantes": 1, "min_x_anos_rest": 1, "ga_x_anos_rest": 1}
 
 
-def params(alpha=None):
-    feats = CATEG + NUM
+def params(alpha=None, colunas=None):
+    feats = colunas or (CATEG + NUM)
     p = dict(n_estimators=700, learning_rate=0.03, num_leaves=31, min_child_samples=20,
              subsample=0.8, subsample_freq=1, colsample_bytree=0.8, reg_lambda=1.0,
              random_state=SEED, verbose=-1,
@@ -117,13 +132,18 @@ def params(alpha=None):
     return p
 
 
+def feats(A):
+    return CATEG + NUM + ([c for c in FM if c in A] if USAR_FM else [])
+
+
 def treinar(A: pd.DataFrame):
-    X, y, grupos = A[CATEG + NUM], A.y, A.clube_id
+    X, y, grupos = A[feats(A)], A.y, A.clube_id
     gkf = GroupKFold(n_splits=5)
     oof = pd.DataFrame(index=A.index, columns=["prev", "p10", "p90"], dtype=float)
-    contrib = np.zeros((len(A), len(CATEG + NUM) + 1))
+    cols = feats(A)
+    contrib = np.zeros((len(A), len(cols) + 1))
     for tr, te in gkf.split(X, y, grupos):
-        m = lgb.LGBMRegressor(**params()).fit(X.iloc[tr], y.iloc[tr])
+        m = lgb.LGBMRegressor(**params(colunas=cols)).fit(X.iloc[tr], y.iloc[tr])
         oof.iloc[te, 0] = m.predict(X.iloc[te])
         contrib[te] = m.predict(X.iloc[te], pred_contrib=True)
     # faixa de incerteza (conformal por grupo): quantis 10% e 90% dos erros fora da amostra,
@@ -151,19 +171,21 @@ def treinar(A: pd.DataFrame):
         k: {"n": int(g.shape[0]), "erro_mediano_pct": float((np.abs(np.expm1(oof.prev[g.index]) / np.expm1(g.y) - 1)).median() * 100)}
         for k, g in A.groupby("continente", observed=True)}
     # modelo final (todos os dados) para importância
-    final = lgb.LGBMRegressor(**params()).fit(X, y)
-    imp = pd.Series(final.booster_.feature_importance("gain"), index=CATEG + NUM)
+    final = lgb.LGBMRegressor(**params(colunas=cols)).fit(X, y)
+    imp = pd.Series(final.booster_.feature_importance("gain"), index=cols)
     met["importancia"] = {ROTULOS.get(k, k): float(v) for k, v in (imp / imp.sum()).sort_values(ascending=False).items()}
     return oof, contrib, met
 
 
-FEATS_PERFIL = ["idade", "pct_minutos", "gols_p90", "assist_p90", "titular_pct", "forca_clube", "altura_cm"]
+FEATS_PERFIL = ["idade", "pct_minutos", "gols_p90", "assist_p90", "titular_pct", "forca_clube", "altura_cm",
+                "fm_xg_p90", "fm_xa_p90", "fm_acoes_def_p90", "fm_passes_p90", "fm_dribles_p90", "fm_nota"]
 
 
 def perfis(A):
     """Perfil padronizado (z-score dentro do grupo de posição), usado pelo filtro de parecidos do app."""
-    P = A[["jogador_id", "grupo_posicao"] + FEATS_PERFIL].copy()
-    for f in FEATS_PERFIL:
+    fs = [f for f in FEATS_PERFIL if f in A]
+    P = A[["jogador_id", "grupo_posicao"] + fs].copy()
+    for f in fs:
         g = P.groupby("grupo_posicao", observed=True)[f]
         P[f] = ((P[f] - g.transform("mean")) / g.transform("std").replace(0, 1)).fillna(0).round(4)
     return P
@@ -171,7 +193,7 @@ def perfis(A):
 
 def similares(A, k=5):
     """Perfil parecido (mesmo grupo de posição) e valor de mercado menor."""
-    feats = FEATS_PERFIL
+    feats = [f for f in FEATS_PERFIL if f in A]
     linhas = []
     for gp, g in A.groupby("grupo_posicao", observed=True):
         Z = g[feats].astype(float)
@@ -191,7 +213,7 @@ def similares(A, k=5):
 
 
 def percentis(A):
-    mets = ["minutos", "pct_minutos", "gols_p90", "assist_p90", "ga_p90", "titular_pct"]
+    mets = ["minutos", "pct_minutos", "gols_p90", "assist_p90", "ga_p90", "titular_pct"] + [c for c in FM if c in A]
     P = A[["jogador_id", "grupo_posicao", "liga"] + mets].copy()
     for m in mets:
         P[m + "_pct"] = P.groupby(["grupo_posicao", "liga"], observed=True)[m].rank(pct=True) * 100
@@ -212,7 +234,7 @@ def main():
     R["previsto_p90_eur"] = np.expm1(oof.p90).round(-4)
     R["gap_pct"] = ((R.valor_previsto_eur / A.valor_mercado_eur - 1) * 100).round(1)
     R["titular_pct"] = A.titular_pct.round(3)
-    nomes = CATEG + NUM
+    nomes = feats(A)
     C = pd.DataFrame(contrib[:, :-1], columns=[f"shap_{c}" for c in nomes], index=A.index).round(4)
     C["shap_base"] = contrib[:, -1].round(4)
     R = pd.concat([R, C], axis=1)

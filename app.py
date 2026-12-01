@@ -69,7 +69,7 @@ def carregar(versao):
 
 
 J, H, T, S, M, PF, BT, BTJ = carregar(max(f.stat().st_mtime for f in D.glob("*")))
-FEATS = ["idade", "pct_minutos", "gols_p90", "assist_p90", "titular_pct", "forca_clube", "altura_cm"]
+FEATS = [c for c in PF.columns if c not in ("jogador_id", "grupo_posicao")]
 
 
 # ------------------------------------------------------------------ favoritos (salvos no navegador)
@@ -182,8 +182,9 @@ def pagina_radar():
         alvo_pre = st.session_state.get("parecido_com")
         alvo = p1.selectbox("Parecidos com", ids, index=ids.index(alvo_pre) if alvo_pre in ids else None,
                             format_func=lambda i: rot.get(i, str(i)), placeholder="Escolha um jogador (opcional)",
-                            help="Mostra os jogadores de perfil mais parecido: idade, minutos, gols e assistências "
-                                 "por 90, titularidade, nível do clube e altura, comparados na mesma posição.")
+                            help="Mostra os jogadores de perfil mais parecido na mesma posição: idade, minutos, titularidade, "
+                                 "nível do clube, altura e estatísticas avançadas (xG, xA, ações defensivas, passes, "
+                                 "dribles e nota).")
         st.session_state["parecido_com"] = alvo
         n_par = p2.slider("Quantos parecidos", 10, 100, 30, step=10, disabled=alvo is None)
         df = filtros(base, "radar", valor_min=0.0 if alvo else 0.5e6)
@@ -276,6 +277,21 @@ def pagina_radar():
 
 
 # ------------------------------------------------------------------ Jogador
+POS_AVANC = {
+    "Goleiro": ["fm_pct_defesas", "fm_defesas_p90", "fm_gols_evitados_p90", "fm_passes_p90", "fm_lancamentos_p90", "fm_nota"],
+    "Zagueiro": ["fm_acoes_def_p90", "fm_intercept_p90", "fm_cortes_p90", "fm_desarmes_p90", "fm_passes_p90",
+                 "fm_quebra_linha_p90", "fm_lancamentos_p90", "fm_nota"],
+    "Lateral": ["fm_acoes_def_p90", "fm_desarmes_p90", "fm_xa_p90", "fm_chances_p90", "fm_dribles_p90",
+                "fm_passes_p90", "fm_nota"],
+    "Volante": ["fm_acoes_def_p90", "fm_desarmes_p90", "fm_intercept_p90", "fm_recuperacoes_p90", "fm_passes_p90",
+                "fm_quebra_linha_p90", "fm_nota"],
+    "Meia": ["fm_xa_p90", "fm_chances_p90", "fm_quebra_linha_p90", "fm_passes_p90", "fm_xg_p90", "fm_dribles_p90",
+             "fm_nota"],
+    "Ponta": ["fm_xg_p90", "fm_xa_p90", "fm_dribles_p90", "fm_chances_p90", "fm_toques_area_p90", "fm_roubadas_p90",
+              "fm_nota"],
+    "Atacante": ["fm_xg_p90", "fm_finalizacoes_p90", "fm_toques_area_p90", "fm_xa_p90", "fm_grandes_chances_p90",
+                 "fm_nota"],
+}
 def regua(p):
     """A régua de valor: mercado x modelo, com a faixa de incerteza."""
     acima = p.valor_previsto_eur < p.valor_mercado_eur
@@ -411,6 +427,30 @@ def pagina_jogador():
             st.markdown(f'<div class="nota">Percentil entre {E.esc(GRUPO_POS.get(p.posicao, "jogadores")).lower()}s '
                         f'da {E.esc(p.nome_liga)}. Taxas por 90 só a partir de 270 minutos.</div>',
                         unsafe_allow_html=True)
+
+    av = [c for c in POS_AVANC.get(p.grupo_pos, []) if c in J.columns]
+    vals = [(c, p.get(c), p.get(c + "_pct")) for c in av if pd.notna(p.get(c))]
+    if vals:
+        st.markdown("## Estatísticas avançadas")
+        rot = M.get("rotulos", {})
+        fig = go.Figure()
+        nomes = [rot.get(c, c) for c, _, _ in vals]
+        pcts = [0 if pd.isna(q) else q for _, _, q in vals]
+        fig.add_trace(go.Bar(x=[100] * len(vals), y=nomes, orientation="h", marker=dict(color=E.RAISED, cornerradius=4),
+                             hoverinfo="skip", showlegend=False))
+        fig.add_trace(go.Bar(
+            x=pcts, y=nomes, orientation="h", showlegend=False,
+            marker=dict(color=[E.ABAIXO if q >= 66 else (E.T_DEF if q >= 33 else E.ACIMA) for q in pcts], cornerradius=4),
+            text=[f"{v:.2f}".rstrip("0").rstrip(".").replace(".", ",") + f"   P{q:.0f}" for (_, v, _), q in zip(vals, pcts)],
+            textposition="outside", cliponaxis=False, textfont=dict(color=E.TEXT),
+            hovertemplate="%{y}: percentil %{x:.0f}<extra></extra>"))
+        fig.update_layout(barmode="overlay", height=60 + 38 * len(vals), bargap=.4,
+                          xaxis=dict(range=[0, 122], visible=False),
+                          yaxis=dict(autorange="reversed", tickfont=dict(color=E.TEXT)), margin=dict(l=0, r=10, t=0, b=0))
+        st.plotly_chart(fig, config=CFG, width="stretch")
+        st.markdown(f'<div class="nota">Dados Opta via FotMob. Valor por 90 minutos e percentil entre '
+                    f'{E.esc(str(p.grupo_pos).lower())}s da {E.esc(p.nome_liga)}. Ciano: entre os melhores; '
+                    'laranja: abaixo da média.</div>', unsafe_allow_html=True)
 
     st.markdown("## Valor ao longo da carreira")
     h = H[H.jogador_id == jid]
@@ -735,8 +775,9 @@ def pagina_clube():
 
 # ------------------------------------------------------------------ Comparar
 CORES_CMP = [E.T_DEF, E.T_EMP, E.T_FIM]
-METS_CMP = {"Parte dos minutos do time": "pct_min_clube", "Titularidade": "titular_pct", "Gols por 90": "gols_p90",
-            "Assistências por 90": "assist_p90", "Nível do clube": "forca_clube_v", "Valor pelo modelo": "valor_previsto_eur"}
+METS_CMP = {"Nota FotMob": "fm_nota", "xG + xA por 90": "xgxa", "Ações defensivas por 90": "fm_acoes_def_p90",
+            "Passes certos por 90": "fm_passes_p90", "Dribles por 90": "fm_dribles_p90",
+            "Parte dos minutos do time": "pct_min_clube", "Valor pelo modelo": "valor_previsto_eur"}
 
 
 def cartao(p, cor):
@@ -776,6 +817,10 @@ def pagina_comparar():
     base["gols_p90"], base["assist_p90"] = base.gols / m90, base.assistencias / m90
     base["forca_clube_v"] = base.groupby("clube_id").valor_mercado_eur.transform("median")
     base["pct_min_clube"] = base.minutos / base.groupby("clube_id").minutos.transform("max").replace(0, np.nan)
+    base["xgxa"] = base.get("fm_xg_p90", np.nan) + base.get("fm_xa_p90", np.nan)
+    for c in METS_CMP.values():
+        if c not in base:
+            base[c] = np.nan
     a, b = st.columns([1, 1.1], gap="large")
     with a:
         st.markdown("## Perfil")
@@ -783,7 +828,8 @@ def pagina_comparar():
         for (jid, p), cor in zip(P.iterrows(), CORES_CMP):
             grupo = base[base.grupo_pos == p.grupo_pos]
             linha = base[base.jogador_id == jid].iloc[0]
-            vals = [float((grupo[c] < linha[c]).mean() * 100) if pd.notna(linha[c]) else 0 for c in METS_CMP.values()]
+            vals = [float((grupo[c].dropna() < linha[c]).mean() * 100) if pd.notna(linha[c]) else 0
+                    for c in METS_CMP.values()]
             nomes = list(METS_CMP)
             fig.add_trace(go.Scatterpolar(r=vals + vals[:1], theta=nomes + nomes[:1], name=p.nome,
                                           line=dict(color=cor, width=2.5), fill="toself", opacity=.7,

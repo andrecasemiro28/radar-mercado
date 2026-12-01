@@ -8,6 +8,7 @@ $log = "logs\atualizacao_$(Get-Date -Format yyyy-MM-dd).log"
 
 "=== Início $(Get-Date)" | Out-File $log -Encoding utf8
 python -u coletor.py   *>> $log
+python -u coletor_fotmob.py *>> $log
 python -u pipeline.py  *>> $log
 python -u modelo.py    *>> $log
 if ($LASTEXITCODE -ne 0) { "!! modelo falhou, nada foi publicado" | Out-File $log -Append; exit 1 }

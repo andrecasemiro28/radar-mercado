@@ -29,6 +29,8 @@ App de **valor de mercado** e **monitoramento de mercado** para contratações, 
 ```
 SEU PC (1x por semana · Agendador de Tarefas)
   coletor.py  → Transfermarkt: elencos, valores, contratos, estatísticas e transferências (31 ligas)
+  coletor_fotmob.py → FotMob (dados Opta): xG, xA, ações defensivas, passes, dribles, goleiros...
+  ligacao.py  → liga os jogadores das duas fontes (99-100% dos que jogaram 450+ min)
   pipeline.py → junta com a base histórica (até jul/2026) e classifica as transferências
   modelo.py   → LightGBM + validação agrupada por clube + quantis + SHAP
   git push    → data/processed/
@@ -40,6 +42,7 @@ STREAMLIT CLOUD ◄───┘  app.py lê os dados publicados
 
 - **Alvo:** log do valor de mercado.
 - **Idade com peso de contratação:** "anos até os 28" e "anos acima dos 28" com restrição monotônica (depois do auge, mais velho nunca vale mais) e interações de minutos e produção com os anos de carreira pela frente.
+- **Estatísticas avançadas (FotMob/Opta):** nota, xG e xA por 90, chances criadas, dribles, toques na área, passes certos, lançamentos, passes que quebram linhas, ações defensivas, desarmes, interceptações, cortes, recuperações e, para goleiros, % de defesas e gols evitados.
 - **Variáveis:** idade, posição, altura, pé, liga, continente, força do clube e da liga (defasada, sem usar o valor atual do próprio jogador), minutos, % dos minutos do time, gols e assistências por 90, % como titular, contrato restante, estrangeiro na liga, dupla nacionalidade e jogos pela seleção.
 - **Validação:** `GroupKFold` por **clube**. Cada jogador é previsto por um modelo que não viu nenhum colega de clube dele, por isso a diferença entre o valor previsto e o de mercado é uma informação fora da amostra.
 - **Incerteza:** faixa de 80% a partir dos erros fora da amostra, separada por idade e faixa de valor. A oportunidade só é considerada **robusta** quando até o p10 supera o valor de mercado.
@@ -75,6 +78,8 @@ streamlit run app.py
 ```
 ├── app.py                   # app Streamlit
 ├── coletor.py               # coleta semanal (Transfermarkt)
+├── coletor_fotmob.py        # estatísticas avançadas (FotMob)
+├── ligacao.py               # cruza jogadores Transfermarkt x FotMob
 ├── pipeline.py              # histórico + coletas → data/processed
 ├── modelo.py                # modelo, previsões, SHAP, similares, percentis
 ├── backtest.py              # teste no passado (2022-2025)
@@ -92,5 +97,5 @@ streamlit run app.py
 
 ---
 
-**Fontes:** Transfermarkt (coleta própria) e [transfermarkt-datasets](https://github.com/dcaribou/transfermarkt-datasets) (histórico).
+**Fontes:** Transfermarkt e FotMob (coleta própria; estatísticas avançadas da Opta) e [transfermarkt-datasets](https://github.com/dcaribou/transfermarkt-datasets) (histórico).
 **Autor:** André Casemiro, estudante de Ciência de Dados e IA (IBMEC RJ).

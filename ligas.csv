@@ -1,32 +1,32 @@
-codigo,slug,pais,continente,codigo_stats,nome_liga,pais_pt
-MEX1,liga-mx-clausura,Mexico,América do Norte,MEXA,Liga MX,México
-MLS1,major-league-soccer,United States,América do Norte,MLS1,MLS,Estados Unidos
-ARG1,torneo-apertura,Argentina,América do Sul,ARG1,Liga Profesional,Argentina
-BRA1,campeonato-brasileiro-serie-a,Brazil,América do Sul,BRA1,Brasileirão,Brasil
-A1,bundesliga,Austria,Europa,A1,Bundesliga (AUT),Áustria
-BE1,jupiler-pro-league,Belgium,Europa,BE1,Pro League,Bélgica
-KR1,supersport-hnl,Croatia,Europa,KR1,HNL,Croácia
-TS1,chance-liga,Czech Republic,Europa,TS1,Chance Liga,República Tcheca
-DK1,superliga,Denmark,Europa,DK1,Superliga,Dinamarca
-GB1,premier-league,England,Europa,GB1,Premier League,Inglaterra
-FR1,ligue-1,France,Europa,FR1,Ligue 1,França
-L1,bundesliga,Germany,Europa,L1,Bundesliga,Alemanha
-GR1,super-league-1,Greece,Europa,GR1,Super League,Grécia
-IT1,serie-a,Italy,Europa,IT1,Serie A,Itália
-NL1,eredivisie,Netherlands,Europa,NL1,Eredivisie,Holanda
-NO1,eliteserien,Norway,Europa,NO1,Eliteserien,Noruega
-PL1,pko-bp-ekstraklasa,Poland,Europa,PL1,Ekstraklasa,Polônia
-PO1,liga-portugal,Portugal,Europa,PO1,Liga Portugal,Portugal
-RO1,superliga,Romania,Europa,RO1,SuperLiga,Romênia
-RU1,premier-liga,Russia,Europa,RU1,Premier Liga,Rússia
-SC1,scottish-premiership,Scotland,Europa,SC1,Premiership,Escócia
-SER1,super-liga-srbije,Serbia,Europa,SER1,SuperLiga Srbije,Sérvia
-ES1,laliga,Spain,Europa,ES1,LaLiga,Espanha
-SE1,allsvenskan,Sweden,Europa,SE1,Allsvenskan,Suécia
-C1,super-league,Switzerland,Europa,C1,Super League (SUI),Suíça
-TR1,super-lig,Türkiye,Europa,TR1,Süper Lig,Turquia
-UKR1,premier-liga,Ukraine,Europa,UKR1,Premier Liga (UCR),Ucrânia
-AUS1,a-league-men,Australia,Ásia/Oceania,AUS1,A-League,Austrália
-JAP1,j1-league,Japan,Ásia/Oceania,JAP1,J1 League,Japão
-RSK1,k-league-1,"Korea, South",Ásia/Oceania,RSK1,K League 1,Coreia do Sul
-SA1,saudi-pro-league,Saudi Arabia,Ásia/Oceania,SA1,Saudi Pro League,Arábia Saudita
+codigo,slug,pais,continente,codigo_stats,nome_liga,pais_pt,fotmob_id
+MEX1,liga-mx-clausura,Mexico,América do Norte,MEXA,Liga MX,México,230
+MLS1,major-league-soccer,United States,América do Norte,MLS1,MLS,Estados Unidos,130
+ARG1,torneo-apertura,Argentina,América do Sul,ARG1,Liga Profesional,Argentina,112
+BRA1,campeonato-brasileiro-serie-a,Brazil,América do Sul,BRA1,Brasileirão,Brasil,268
+A1,bundesliga,Austria,Europa,A1,Bundesliga (AUT),Áustria,38
+BE1,jupiler-pro-league,Belgium,Europa,BE1,Pro League,Bélgica,40
+KR1,supersport-hnl,Croatia,Europa,KR1,HNL,Croácia,252
+TS1,chance-liga,Czech Republic,Europa,TS1,Chance Liga,República Tcheca,122
+DK1,superliga,Denmark,Europa,DK1,Superliga,Dinamarca,46
+GB1,premier-league,England,Europa,GB1,Premier League,Inglaterra,47
+FR1,ligue-1,France,Europa,FR1,Ligue 1,França,53
+L1,bundesliga,Germany,Europa,L1,Bundesliga,Alemanha,54
+GR1,super-league-1,Greece,Europa,GR1,Super League,Grécia,135
+IT1,serie-a,Italy,Europa,IT1,Serie A,Itália,55
+NL1,eredivisie,Netherlands,Europa,NL1,Eredivisie,Holanda,57
+NO1,eliteserien,Norway,Europa,NO1,Eliteserien,Noruega,59
+PL1,pko-bp-ekstraklasa,Poland,Europa,PL1,Ekstraklasa,Polônia,196
+PO1,liga-portugal,Portugal,Europa,PO1,Liga Portugal,Portugal,61
+RO1,superliga,Romania,Europa,RO1,SuperLiga,Romênia,189
+RU1,premier-liga,Russia,Europa,RU1,Premier Liga,Rússia,63
+SC1,scottish-premiership,Scotland,Europa,SC1,Premiership,Escócia,64
+SER1,super-liga-srbije,Serbia,Europa,SER1,SuperLiga Srbije,Sérvia,182
+ES1,laliga,Spain,Europa,ES1,LaLiga,Espanha,87
+SE1,allsvenskan,Sweden,Europa,SE1,Allsvenskan,Suécia,67
+C1,super-league,Switzerland,Europa,C1,Super League (SUI),Suíça,69
+TR1,super-lig,Türkiye,Europa,TR1,Süper Lig,Turquia,71
+UKR1,premier-liga,Ukraine,Europa,UKR1,Premier Liga (UCR),Ucrânia,441
+AUS1,a-league-men,Australia,Ásia/Oceania,AUS1,A-League,Austrália,113
+JAP1,j1-league,Japan,Ásia/Oceania,JAP1,J1 League,Japão,223
+RSK1,k-league-1,"Korea, South",Ásia/Oceania,RSK1,K League 1,Coreia do Sul,9080
+SA1,saudi-pro-league,Saudi Arabia,Ásia/Oceania,SA1,Saudi Pro League,Arábia Saudita,536
